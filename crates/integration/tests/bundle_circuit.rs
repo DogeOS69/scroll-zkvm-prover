@@ -1,10 +1,17 @@
+// The guest prints its panic message through the host's stdout; the tests read it back.
+#![feature(internal_output_capture)]
+
+mod common;
+
 use sbv_primitives::B256;
 use scroll_zkvm_integration::{
     ProverTester, TaskProver,
     testers::{
-        batch::{BatchProverTester, preset_batch_multiple, preset_batch_validium},
+        batch::{
+            BatchProverTester, BatchTaskGenerator, preset_batch_multiple, preset_batch_validium,
+        },
         bundle::{BundleProverTester, BundleTaskGenerator},
-        chunk::ChunkProverTester,
+        chunk::{ChunkProverTester, preset_chunk_multiple},
         load_local_task,
     },
     testing_version, testing_version_validium,
@@ -224,6 +231,46 @@ fn test_execute_validium() -> eyre::Result<()> {
             "pi inconsistent at index {i}: expected={expected}, observed={observed:?}"
         );
     }
+
+    Ok(())
+}
+
+/// The bundle guest refuses a version before TsukiV2, whose fork matches its version byte, before
+/// any batch proof is verified: no batch proof is supplied, so a guest that reached proof
+/// verification would fail there instead, as the TsukiV2 control below does.
+#[test]
+fn bundle_guest_refuses_legacy_version() -> eyre::Result<()> {
+    BundleProverTester::setup(true)?;
+    let prover = BundleProverTester::load_prover(false)?;
+    // One batch of the preset chunks: `preset_bundle` needs more chunks than the TsukiV2 preset has.
+    let batch = BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None);
+    let witness = BundleTaskGenerator::from_batch_tasks(&[batch]).get_or_build_witness()?;
+
+    for version in [Version::euclid_v2(), Version::feynman()] {
+        let mut legacy = witness.clone();
+        legacy.version = version.as_version_byte();
+        legacy.fork_name = version.fork;
+        let stdin = BundleProverTester::build_guest_input(&legacy, std::iter::empty())?;
+
+        let (result, output) = common::execute_capturing_output(&prover, &stdin);
+        assert!(result.is_err(), "{:?} must be refused", version.fork);
+        assert!(
+            output.contains(&common::before_tsuki_v2_message(version.as_version_byte())),
+            "{:?} must be refused by the version check: {output}",
+            version.fork
+        );
+    }
+
+    let stdin = BundleProverTester::build_guest_input(&witness, std::iter::empty())?;
+    let (result, output) = common::execute_capturing_output(&prover, &stdin);
+    assert!(
+        result.is_err(),
+        "a bundle without its batch proofs must fail"
+    );
+    assert!(
+        !output.contains("unsupported version byte"),
+        "TsukiV2 passes the version check: {output}"
+    );
 
     Ok(())
 }

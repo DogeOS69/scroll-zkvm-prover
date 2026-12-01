@@ -1,3 +1,8 @@
+// The guest prints its panic message through the host's stdout; the tests read it back.
+#![feature(internal_output_capture)]
+
+mod common;
+
 use alloy_primitives::b256;
 use scroll_zkvm_integration::{
     ProverTester,
@@ -175,6 +180,45 @@ fn test_tsuki_golden_batch_metadata() -> eyre::Result<()> {
     assert_eq!(
         info.pi_hash_by_version(Version::tsuki_v2()),
         b256!("f2e2bce630d2991ae1dc8dd95101f718d35b72b569e1596551b0c2079a1e5c39")
+    );
+
+    Ok(())
+}
+
+/// The batch guest refuses a version before TsukiV2, whose fork matches its version byte, before
+/// any chunk proof is verified: no chunk proof is supplied, so a guest that reached proof
+/// verification would fail there instead, as the TsukiV2 control below does.
+#[test]
+fn batch_guest_refuses_legacy_version() -> eyre::Result<()> {
+    BatchProverTester::setup(true)?;
+    let prover = BatchProverTester::load_prover(false)?;
+    let witness = BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None)
+        .get_or_build_witness()?;
+
+    for version in [Version::euclid_v2(), Version::feynman()] {
+        let mut legacy = witness.clone();
+        legacy.version = version.as_version_byte();
+        legacy.fork_name = version.fork;
+        let stdin = BatchProverTester::build_guest_input(&legacy, std::iter::empty())?;
+
+        let (result, output) = common::execute_capturing_output(&prover, &stdin);
+        assert!(result.is_err(), "{:?} must be refused", version.fork);
+        assert!(
+            output.contains(&common::before_tsuki_v2_message(version.as_version_byte())),
+            "{:?} must be refused by the version check: {output}",
+            version.fork
+        );
+    }
+
+    let stdin = BatchProverTester::build_guest_input(&witness, std::iter::empty())?;
+    let (result, output) = common::execute_capturing_output(&prover, &stdin);
+    assert!(
+        result.is_err(),
+        "a batch without its chunk proofs must fail"
+    );
+    assert!(
+        !output.contains("unsupported version byte"),
+        "TsukiV2 passes the version check: {output}"
     );
 
     Ok(())
