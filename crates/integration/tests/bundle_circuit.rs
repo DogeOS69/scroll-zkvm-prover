@@ -1,4 +1,6 @@
 // The guest prints its panic message through the host's stdout; the tests read it back.
+// Kept on nightly: a guest panic surfaces from execution only as a generic VM failure without
+// its message, so asserting *which* check refused needs the captured stdout.
 #![feature(internal_output_capture)]
 
 mod common;

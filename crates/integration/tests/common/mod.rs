@@ -2,12 +2,14 @@
 
 use openvm_sdk::StdIn;
 use scroll_zkvm_prover::Prover;
+use scroll_zkvm_types::version::Version;
 use std::sync::{Arc, Mutex};
 
 /// The message a guest panics with when it is given a version before TsukiV2.
 pub fn before_tsuki_v2_message(version_byte: u8) -> String {
+    let min_version = Version::tsuki_v2().as_version_byte();
     format!(
-        "unsupported version byte {version_byte}: TsukiV2 (version byte 12) or later is required"
+        "unsupported version byte {version_byte}: TsukiV2 (version byte {min_version}) or later is required"
     )
 }
 
