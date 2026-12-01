@@ -1,4 +1,4 @@
-use scroll_zkvm_types_circuit::{AggCircuit, Circuit};
+use scroll_zkvm_types_circuit::{AggCircuit, Circuit, public_inputs::Version};
 
 mod circuit;
 
@@ -16,6 +16,9 @@ fn main() {
 
     // Deserialize witness bytes to the witness data type.
     let witness = C::deserialize_witness(&witness_bytes);
+
+    // Accept only TsukiV2 before any child proof is verified or public input is computed.
+    Version::require_tsuki_v2(witness.version).expect("BundleCircuit");
 
     // Verify the root proofs being aggregated in the circuit.
     let agg_proofs = C::verify_proofs(&witness);

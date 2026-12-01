@@ -10,9 +10,8 @@
 
 mod common;
 
-use common::{TSUKI_V2_VERSION_BYTE, base_fee_chunk, feynman_blocks};
+use common::{TSUKI_V2_VERSION_BYTE, base_fee_chunk};
 use sbv_core::BlockWitness;
-use sbv_primitives::types::consensus::BlockHeader as _;
 use sbv_primitives::{B256, U256, types::Header};
 use scroll_zkvm_types_chunk::scroll::{ChunkWitness, execute, fork_is_anchored};
 use types_base::{
@@ -88,35 +87,6 @@ fn only_tsuki_and_later_are_anchored() {
         assert!(!fork_is_anchored(fork), "{fork} is not anchored");
     }
     assert!(fork_is_anchored(ForkName::TsukiV2));
-}
-
-/// Earlier forks keep state-root endpoints while also validating the supplied parent.
-#[test]
-#[ignore = "Feynman corpus needs native SBV witnesses with L2SystemConfig slot 101 proofs"]
-fn legacy_chunk_endpoints_remain_state_roots() {
-    let blocks = feynman_blocks();
-    let (parent, blocks) = blocks.split_first().unwrap();
-    let witness = ChunkWitness::new_scroll(
-        Version::feynman().as_version_byte(),
-        blocks,
-        B256::repeat_byte(1),
-        ForkName::Feynman,
-        parent.header.clone(),
-    );
-
-    let chunk_info = execute(witness).expect("a Feynman chunk with its parent header");
-
-    assert_eq!(chunk_info.prev_state_root, blocks[0].prev_state_root);
-    assert_eq!(
-        chunk_info.post_state_root,
-        blocks.last().unwrap().header.state_root
-    );
-    // The block-hash fields keep the meaning they always had.
-    assert_eq!(chunk_info.prev_blockhash, blocks[0].header.parent_hash);
-    assert_eq!(
-        chunk_info.post_blockhash,
-        blocks.last().unwrap().header.hash_slow()
-    );
 }
 
 /// A TsukiV2 chunk's endpoints are the hash of the header it opens and the hash of its last block.
@@ -267,14 +237,8 @@ fn the_witness_round_trips_through_bincode_and_json(#[case] has_parent: bool) {
     let witness = if has_parent {
         tsuki_witness(genesis, &blocks)
     } else {
-        // Missing parents still round-trip, but no fork may execute such a witness.
-        let mut witness = ChunkWitness::new_scroll(
-            Version::feynman().as_version_byte(),
-            &blocks,
-            B256::ZERO,
-            ForkName::Feynman,
-            genesis,
-        );
+        // Missing parents still round-trip, but such a witness may not be executed.
+        let mut witness = tsuki_witness(genesis, &blocks);
         witness.parent_header = None;
         witness
     };
@@ -309,11 +273,11 @@ fn the_witness_round_trips_through_bincode_and_json(#[case] has_parent: bool) {
     } else {
         assert_eq!(
             execute(decoded).unwrap_err(),
-            "missing parent header for a feynman chunk"
+            "missing parent header for a tsukiv2 chunk"
         );
         assert_eq!(
             execute(from_json).unwrap_err(),
-            "missing parent header for a feynman chunk"
+            "missing parent header for a tsukiv2 chunk"
         );
     }
 }

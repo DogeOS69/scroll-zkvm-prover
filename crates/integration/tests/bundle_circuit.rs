@@ -1,29 +1,30 @@
+// The guest prints its panic message through the host's stdout; the tests read it back.
+#![feature(internal_output_capture)]
+
+mod common;
+
 use sbv_primitives::B256;
 use scroll_zkvm_integration::{
     ProverTester, TaskProver,
     testers::{
-        batch::{BatchProverTester, preset_batch_multiple, preset_batch_validium},
+        batch::{BatchProverTester, preset_batch_multiple},
         bundle::{BundleProverTester, BundleTaskGenerator},
         chunk::ChunkProverTester,
         load_local_task,
     },
-    testing_version, testing_version_validium,
+    testing_version,
     utils::metadata_from_bundle_witnesses,
 };
 use scroll_zkvm_prover::{Prover, ProverConfig};
 use scroll_zkvm_types::version::Version;
 use scroll_zkvm_types::{
     proof::OpenVmEvmProof,
-    public_inputs::{ForkName, MultiVersionPublicInputs, PublicInputs},
+    public_inputs::{MultiVersionPublicInputs, PublicInputs},
 };
 use std::str::FromStr;
 
 fn preset_bundle() -> BundleTaskGenerator {
     BundleTaskGenerator::from_batch_tasks(&preset_batch_multiple())
-}
-
-fn preset_bundle_validium() -> BundleTaskGenerator {
-    BundleTaskGenerator::from_batch_tasks(&preset_batch_validium())
 }
 
 #[test]
@@ -143,37 +144,9 @@ fn e2e_inner(
     let wit = task.get_or_build_witness()?;
     let metadata = metadata_from_bundle_witnesses(&wit)?;
 
-    // Sanity check for pi of bundle hash, update the expected hash if block witness changed
-    let version = testing_version();
-    let pi_str = match version.fork {
-        ForkName::EuclidV1 => {
-            Some("3cc70faf6b5a4bd565694a4c64de59befb735f4aac2a4b9e6a6fc2ee950b8a72")
-        }
-        ForkName::EuclidV2 => {
-            Some("2028510c403837c6ed77660fd92814ba61d7b746e7268cc8dfc14d163d45e6bd")
-        }
-        ForkName::Feynman => {
-            Some("80523a61b2b94b2922638ec90edd084b1022798e1e5539c3a079d2b0736e4f32")
-        }
-        ForkName::Galileo => {
-            Some("86290e8c329dd2ec430df4a8b2ae8396b3996b3e814afff24b7cedeb26387087")
-        }
-        ForkName::GalileoV2 => {
-            Some("7ff4ebd1e74adf0f7740df04d9ba7a334beb37faffa126dda00c6b2ade8f90d4")
-        }
-        // A pinned TsukiV2 bundle PI hash remains follow-up scope. The proof-vs-metadata PI
-        // check below still covers the checked-in Tsuki fixture corpus.
-        ForkName::TsukiV2 => None,
-    };
-    let expected_pi_hash = metadata.pi_hash_by_version(version);
-    if let Some(pi_str) = pi_str {
-        // sanity check for pi of bundle hash, update the expected hash if block witness changed
-        assert_eq!(
-            alloy_primitives::hex::encode(expected_pi_hash),
-            pi_str,
-            "unexpected pi hash for e2e bundle info, block witness changed?"
-        );
-    }
+    // A pinned TsukiV2 bundle PI hash remains follow-up scope. The proof-vs-metadata PI check
+    // below still covers the checked-in Tsuki fixture corpus.
+    let expected_pi_hash = metadata.pi_hash_by_version(testing_version());
 
     let proof = task.get_or_build_proof(bundle_prover, batch_prover, chunk_prover)?;
 
@@ -195,35 +168,40 @@ fn e2e_inner(
     Ok(())
 }
 
+/// The bundle guest accepts only TsukiV2. A legacy witness, whose fork matches its version byte,
+/// is refused before any batch proof is verified: no batch proof is supplied, so a guest that
+/// reached proof verification would fail there instead, as the TsukiV2 control below does.
 #[test]
-fn test_execute_validium() -> eyre::Result<()> {
+fn bundle_guest_refuses_legacy_version() -> eyre::Result<()> {
     BundleProverTester::setup(true)?;
+    let prover = BundleProverTester::load_prover(false)?;
+    let witness = preset_bundle().get_or_build_witness()?;
 
-    let version = testing_version_validium();
+    for version in [Version::euclid_v2(), Version::feynman()] {
+        let mut legacy = witness.clone();
+        legacy.version = version.as_version_byte();
+        legacy.fork_name = version.fork;
+        let stdin = BundleProverTester::build_guest_input(&legacy, std::iter::empty())?;
 
-    let mut chunk_prover = ChunkProverTester::load_prover(false)?;
-    let mut batch_prover = BatchProverTester::load_prover(false)?;
-    let mut bundle_prover = BundleProverTester::load_prover(true)?;
-
-    let mut task = preset_bundle_validium();
-    let wit = task.get_or_build_witness()?;
-    let metadata = metadata_from_bundle_witnesses(&wit)?;
-    let expected_pi_hash = metadata.pi_hash_by_version(version);
-
-    let proof =
-        task.get_or_build_proof(&mut bundle_prover, &mut batch_prover, &mut chunk_prover)?;
-    let evm_proof: OpenVmEvmProof = proof.into_evm_proof().unwrap().into();
-    let observed_instances = &evm_proof.user_public_values;
-    for (i, (&expected, &observed)) in expected_pi_hash
-        .iter()
-        .zip(observed_instances.iter())
-        .enumerate()
-    {
-        assert_eq!(
-            expected, observed,
-            "pi inconsistent at index {i}: expected={expected}, observed={observed:?}"
+        let (result, output) = common::execute_capturing_output(&prover, &stdin);
+        assert!(result.is_err(), "{:?} must be refused", version.fork);
+        assert!(
+            output.contains(&common::only_tsuki_v2_message(version.as_version_byte())),
+            "{:?} must be refused by the version check: {output}",
+            version.fork
         );
     }
+
+    let stdin = BundleProverTester::build_guest_input(&witness, std::iter::empty())?;
+    let (result, output) = common::execute_capturing_output(&prover, &stdin);
+    assert!(
+        result.is_err(),
+        "a bundle without its batch proofs must fail"
+    );
+    assert!(
+        !output.contains("unsupported version byte"),
+        "TsukiV2 passes the version check: {output}"
+    );
 
     Ok(())
 }

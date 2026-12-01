@@ -1,9 +1,7 @@
-use alloy_primitives::{B256, b256};
+use alloy_primitives::b256;
 use eyre::Ok;
-use sbv_primitives::types::consensus::TxL1Message;
 use scroll_zkvm_integration::testers::PATH_TESTDATA;
 use scroll_zkvm_integration::testers::chunk::{exec_chunk, execute_multi};
-use scroll_zkvm_integration::testers::chunk::{read_block_witness, read_parent_header};
 use scroll_zkvm_integration::utils::get_rayon_threads;
 use scroll_zkvm_integration::{
     ProverTester, prove_verify,
@@ -15,8 +13,7 @@ use scroll_zkvm_integration::{
 };
 use scroll_zkvm_prover::utils::read_json;
 use scroll_zkvm_types::public_inputs::{MultiVersionPublicInputs, Version};
-use scroll_zkvm_types::scroll::chunk::{ChunkWitness, SecretKey};
-use std::env;
+use scroll_zkvm_types::scroll::chunk::ChunkWitness;
 use std::path::Path;
 
 #[ignore = "can only run under eculidv2 hardfork"]
@@ -50,37 +47,6 @@ fn test_execute() -> eyre::Result<()> {
     let cycle_per_gas = exec_result.total_cycle as f64 / total_gas_used as f64;
     assert!(cycle_per_gas > 0.0);
     assert!(cycle_per_gas <= 35.0);
-    Ok(())
-}
-
-#[test]
-fn test_execute_validium() -> eyre::Result<()> {
-    ChunkProverTester::setup(true)?;
-
-    let base_dir = Path::new(PATH_TESTDATA).join("validium");
-
-    let secret_key = hex::decode(env::var("VALIDIUM_KEY")?)?;
-    let secret_key = SecretKey::try_from_bytes(&secret_key)?;
-
-    for blk in [1019, 1256, 1276, 1141071] {
-        let block_witness = read_block_witness(base_dir.join(format!("{blk}.json")))?;
-        let validium_txs: Vec<TxL1Message> =
-            read_json(base_dir.join(format!("{blk}_validium_txs.json")))?;
-
-        let version = Version::validium_v1();
-        let parent_header = read_parent_header(&base_dir, blk, version.fork)?;
-        let witness = ChunkWitness::new_validium(
-            version.as_version_byte(),
-            &[block_witness],
-            B256::ZERO,
-            version.fork,
-            vec![validium_txs],
-            secret_key.clone(),
-            parent_header,
-        );
-
-        exec_chunk(&witness)?;
-    }
     Ok(())
 }
 
