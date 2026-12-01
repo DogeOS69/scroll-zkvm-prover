@@ -17,8 +17,14 @@ fn main() {
     // Deserialize witness bytes to the witness data type.
     let witness = C::deserialize_witness(&witness_bytes);
 
-    // Refuse versions before TsukiV2 before any child proof is verified or public input computed.
-    Version::require_min_tsuki_v2(witness.version).expect("BundleCircuit");
+    // Before TsukiV2 (version byte 12), chunk and batch public inputs do not commit to the version
+    // that produced them, so refuse those versions before any child proof is verified.
+    let min_version = Version::tsuki_v2().as_version_byte();
+    assert!(
+        witness.version >= min_version,
+        "unsupported version byte {}: TsukiV2 (version byte {min_version}) or later is required",
+        witness.version
+    );
 
     // Verify the root proofs being aggregated in the circuit.
     let agg_proofs = C::verify_proofs(&witness);

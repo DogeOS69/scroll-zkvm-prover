@@ -235,25 +235,6 @@ pub const SCROLL_GALILEO: u8 = Version::galileo().as_version_byte();
 /// Version byte for GalileoV2 @ v10.
 pub const SCROLL_GALILEO_V2: u8 = Version::galileo_v2().as_version_byte();
 
-impl Version {
-    /// Refuses a version byte below TsukiV2's (12).
-    ///
-    /// Before TsukiV2, chunk and batch public inputs are hashed without the version byte, so an
-    /// aggregating guest that applies its own version to its children cannot tell which version
-    /// produced a child proof. Every later version byte, including the validium domain's, is
-    /// hashed into the public inputs and is accepted. Only the byte is compared, so an undefined
-    /// byte does not panic here.
-    pub fn require_min_tsuki_v2(version_byte: u8) -> Result<(), String> {
-        let min = Self::tsuki_v2().as_version_byte();
-        if version_byte < min {
-            return Err(format!(
-                "unsupported version byte {version_byte}: TsukiV2 (version byte {min}) or later is required"
-            ));
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,22 +260,6 @@ mod tests {
     #[should_panic(expected = "hardfork not accepted: tsuki")]
     fn tsuki_fork_name_is_unsupported() {
         let _ = ForkName::from("tsuki");
-    }
-
-    #[test]
-    fn require_min_tsuki_v2_refuses_only_earlier_bytes() {
-        for byte in 0..12 {
-            assert_eq!(
-                Version::require_min_tsuki_v2(byte).unwrap_err(),
-                format!(
-                    "unsupported version byte {byte}: TsukiV2 (version byte 12) or later is required"
-                ),
-            );
-        }
-        // TsukiV2, a later Scroll version that does not exist yet, and validium v1.
-        for byte in [12, 13, 65] {
-            assert_eq!(Version::require_min_tsuki_v2(byte), Ok(()));
-        }
     }
 
     #[test]
