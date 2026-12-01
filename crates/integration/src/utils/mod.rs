@@ -1,4 +1,4 @@
-use crate::{testing_hardfork, testing_version, testing_version_validium};
+use crate::{testing_hardfork, testing_version};
 use bytesize::ByteSize;
 use sbv_core::BlockWitness;
 use sbv_primitives::types::consensus::ScrollTransaction;
@@ -7,8 +7,8 @@ use scroll_zkvm_types::{
     public_inputs::{ForkName, MultiVersionPublicInputs},
     scroll::{
         batch::{
-            BatchHeader, BatchHeaderV6, BatchHeaderV7, BatchHeaderValidium, BatchHeaderValidiumV1,
-            BatchInfo, BatchWitness, N_BLOB_BYTES, ReferenceHeader, build_point_eval_witness,
+            BatchHeader, BatchHeaderV6, BatchHeaderV7, BatchHeaderValidium, BatchInfo,
+            BatchWitness, N_BLOB_BYTES, ReferenceHeader, build_point_eval_witness,
         },
         bundle::{BundleInfo, BundleWitness},
         chunk::{ChunkInfo, ChunkWitness},
@@ -343,75 +343,6 @@ pub fn build_batch_witnesses(
         reference_header,
         blob_bytes,
         point_eval_witness: Some(point_eval_witness),
-        fork_name: version.fork,
-    })
-}
-
-pub fn build_batch_witnesses_validium(
-    chunks: &[ChunkWitness],
-    prover_vk: &[u8], // notice we supppose all proof is (would be) generated from the same prover
-    last_header: LastHeader,
-) -> eyre::Result<BatchWitness> {
-    let chunk_infos = chunks
-        .iter()
-        .cloned()
-        .map(metadata_from_chunk_witnesses)
-        .collect::<eyre::Result<Vec<_>>>()?;
-
-    // collect tx bytes from chunk tasks
-    let (_, chunk_digests, _) = chunks.iter().fold(
-        (Vec::new(), Vec::new(), Vec::new()),
-        |(mut meta_chunk_sizes, mut chunk_digests, mut payload_bytes), chunk_wit| {
-            let tx_bytes = blks_tx_bytes(chunk_wit.blocks.iter());
-            meta_chunk_sizes.push(tx_bytes.len());
-            chunk_digests.push(keccak256(&tx_bytes));
-            payload_bytes.extend(tx_bytes);
-            (meta_chunk_sizes, chunk_digests, payload_bytes)
-        },
-    );
-
-    // sanity check, verify the correction of execute
-    for (digest, chunk_info) in chunk_digests.iter().zip(chunk_infos.as_slice()) {
-        assert_eq!(digest, &chunk_info.tx_data_digest);
-    }
-
-    // collect all data together for payload
-    let version = testing_version_validium();
-
-    let last_chunk = chunk_infos.last().expect("at least 1 chunk in batch");
-    let reference_header =
-        ReferenceHeader::Validium(BatchHeaderValidium::V1(BatchHeaderValidiumV1 {
-            version: version.stf_version as u8,
-            batch_index: last_header.batch_index + 1,
-            parent_batch_hash: last_header.batch_hash,
-            post_state_root: last_chunk.post_state_root,
-            withdraw_root: last_chunk.withdraw_root,
-            commitment: last_chunk.post_blockhash,
-        }));
-
-    let commitment = serialize_vk::deserialize(prover_vk);
-    let chunk_proofs = chunk_infos
-        .iter()
-        .map(|chunk_info| {
-            let pi_hash = chunk_info.pi_hash_by_version(version);
-            AggregationInput {
-                public_values: pi_hash
-                    .as_slice()
-                    .iter()
-                    .map(|&b| b as u32)
-                    .collect::<Vec<_>>(),
-                commitment,
-            }
-        })
-        .collect::<Vec<_>>();
-
-    Ok(BatchWitness {
-        version: version.as_version_byte(),
-        chunk_proofs,
-        chunk_infos,
-        reference_header,
-        blob_bytes: Vec::default(),
-        point_eval_witness: None,
         fork_name: version.fork,
     })
 }
