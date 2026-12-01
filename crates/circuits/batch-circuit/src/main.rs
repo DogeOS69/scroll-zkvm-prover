@@ -14,8 +14,8 @@ fn main() {
     // Deserialize witness bytes to the witness data type.
     let witness = C::deserialize_witness(&witness_bytes);
 
-    // Before TsukiV2 (version byte 12), chunk and batch public inputs do not commit to the version
-    // that produced them, so refuse those versions before any child proof is verified.
+    // EuclidV2/Feynman (v7/v8) chunk and batch public inputs omit the version byte, so they are
+    // ambiguous; TsukiV2 (v12) is the chosen minimum, checked before any child proof is verified.
     let min_version = Version::tsuki_v2().as_version_byte();
     assert!(
         witness.version >= min_version,
