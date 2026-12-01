@@ -7,9 +7,9 @@ use sbv_primitives::B256;
 use scroll_zkvm_integration::{
     ProverTester, TaskProver,
     testers::{
-        batch::{BatchProverTester, preset_batch_multiple},
+        batch::{BatchProverTester, BatchTaskGenerator, preset_batch_multiple},
         bundle::{BundleProverTester, BundleTaskGenerator},
-        chunk::ChunkProverTester,
+        chunk::{ChunkProverTester, preset_chunk_multiple},
         load_local_task,
     },
     testing_version,
@@ -175,7 +175,9 @@ fn e2e_inner(
 fn bundle_guest_refuses_legacy_version() -> eyre::Result<()> {
     BundleProverTester::setup(true)?;
     let prover = BundleProverTester::load_prover(false)?;
-    let witness = preset_bundle().get_or_build_witness()?;
+    // One batch of the preset chunks: `preset_bundle` needs more chunks than the TsukiV2 preset has.
+    let batch = BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None);
+    let witness = BundleTaskGenerator::from_batch_tasks(&[batch]).get_or_build_witness()?;
 
     for version in [Version::euclid_v2(), Version::feynman()] {
         let mut legacy = witness.clone();
