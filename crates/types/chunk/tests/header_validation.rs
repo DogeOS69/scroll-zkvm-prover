@@ -14,7 +14,7 @@ mod common;
 use common::{TSUKI_V2_VERSION_BYTE, base_fee_chunk};
 use sbv_primitives::{B256, U256, types::consensus::Header};
 use scroll_zkvm_types_chunk::scroll::{ChunkWitness, execute};
-use types_base::fork_name::ForkName;
+use types_base::{fork_name::ForkName, version::Version};
 
 fn tsuki_witness() -> ChunkWitness {
     let (parent, blocks) = base_fee_chunk();
@@ -84,6 +84,25 @@ fn noncanonical_headers_are_rejected_before_execution() {
             );
         }
     }
+}
+
+/// Only TsukiV2 is accepted. A Feynman witness whose fork matches its version byte is still
+/// refused, because Feynman's chunk public inputs do not commit to the version that produced them.
+#[test]
+fn execute_refuses_feynman_witness() {
+    let (parent, blocks) = base_fee_chunk();
+    let witness = ChunkWitness::new_scroll(
+        Version::feynman().as_version_byte(),
+        &blocks,
+        B256::ZERO,
+        ForkName::Feynman,
+        parent,
+    );
+
+    assert_eq!(
+        execute(witness).expect_err("a Feynman chunk is refused"),
+        "unsupported version byte 8: only TsukiV2 (version byte 12) is accepted"
+    );
 }
 
 /// A TsukiV2 chunk has to carry the header it is anchored to.

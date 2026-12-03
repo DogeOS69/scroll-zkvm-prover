@@ -17,16 +17,6 @@ fn read_witness(path: &Path) -> BlockWitness {
     serde_json::from_slice(&json).expect("native SBV block witness")
 }
 
-/// Feynman blocks 16525000..=16525004 from the integration test data: a fork whose chunks keep
-/// state-root endpoints, used to show that the legacy behaviour is unchanged.
-pub fn feynman_blocks() -> Vec<BlockWitness> {
-    let dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integration/testdata/feynman/witnesses");
-    (16_525_000..=16_525_004)
-        .map(|n| read_witness(&dir.join(format!("{n}.json"))))
-        .collect()
-}
-
 /// The Tsuki base-fee corpus and the trusted header of the block before it: a chain a node built
 /// while enforcing the base-fee rule, so the chunk path can verify it. Block 4's transaction sets
 /// the L2 base-fee overhead, and blocks 5-7 are judged on the new one.

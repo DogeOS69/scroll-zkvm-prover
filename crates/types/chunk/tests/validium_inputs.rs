@@ -1,10 +1,8 @@
 //! Host-mode regression for the witness fields that select which rules a chunk is held to.
 //!
-//! The validium transactions and secret key are prover-supplied. The rolling message queue hash
-//! pairs each block with its own list of validium transactions, so the inputs must be present
-//! exactly for the validium domain and must have one list per block. Otherwise a Scroll-domain
-//! chunk could commit to a message queue hash over a different set of L1 messages from the ones
-//! it executed.
+//! The validium transactions and secret key are prover-supplied. A Scroll-domain chunk must not
+//! take them, or it could commit to a message queue hash over a different set of L1 messages from
+//! the ones it executed. Only TsukiV2 is accepted, so the validium domain itself is refused.
 //!
 //! `version` and `fork_name` are prover-supplied too, and they have to agree: the fork decides
 //! which rules apply and the version decides the layout the result is serialised into.
@@ -21,11 +19,6 @@ fn validium_inputs(lists: usize) -> ValidiumInputs {
         validium_txs: vec![Vec::new(); lists],
         secret_key: [1u8; 32].into(),
     }
-}
-
-/// The validium version byte's own fork, which a validium witness has to claim.
-fn validium_fork() -> ForkName {
-    Version::validium_v1().fork
 }
 
 #[test]
@@ -46,44 +39,27 @@ fn scroll_domain_chunk_with_validium_inputs_is_rejected() {
     }
 }
 
+/// Only TsukiV2 is accepted, so a validium-domain chunk is refused before its inputs are looked at.
 #[test]
-fn validium_domain_chunk_without_validium_inputs_is_rejected() {
+fn validium_domain_chunk_is_refused() {
     let (parent, blocks) = base_fee_chunk();
     let witness = ChunkWitness::new(
         Version::validium_v1().as_version_byte(),
         &blocks,
         B256::ZERO,
-        validium_fork(),
-        None,
+        Version::validium_v1().fork,
+        Some(validium_inputs(blocks.len())),
         parent,
     );
 
-    let err = execute(witness).expect_err("a validium chunk needs validium inputs");
-    assert_eq!(err, "validium inputs missing for a validium domain chunk");
-}
-
-#[test]
-fn validium_inputs_need_one_list_per_block() {
-    let (parent, blocks) = base_fee_chunk();
-    for lists in [0, blocks.len() - 1, blocks.len() + 1] {
-        let witness = ChunkWitness::new(
-            Version::validium_v1().as_version_byte(),
-            &blocks,
-            B256::ZERO,
-            validium_fork(),
-            Some(validium_inputs(lists)),
-            parent.clone(),
-        );
-
-        let err = execute(witness).expect_err("validium lists must match the blocks");
-        assert_eq!(
-            err,
-            format!(
-                "validium transaction lists count {lists} != block count {}",
-                blocks.len()
-            )
-        );
-    }
+    let err = execute(witness).expect_err("a validium chunk is refused");
+    assert_eq!(
+        err,
+        format!(
+            "unsupported version byte {}: only TsukiV2 (version byte 12) is accepted",
+            Version::validium_v1().as_version_byte()
+        )
+    );
 }
 
 /// A fork that is not the one the version byte names is rejected. The guest asserts the same
@@ -92,12 +68,11 @@ fn validium_inputs_need_one_list_per_block() {
 #[test]
 fn a_fork_that_is_not_the_versions_own_is_rejected() {
     let (parent, blocks) = base_fee_chunk();
-    let witness = ChunkWitness::new(
-        Version::validium_v1().as_version_byte(),
+    let witness = ChunkWitness::new_scroll(
+        TSUKI_V2_VERSION_BYTE,
         &blocks,
         B256::ZERO,
-        ForkName::TsukiV2,
-        Some(validium_inputs(blocks.len())),
+        ForkName::Feynman,
         parent,
     );
 
@@ -106,29 +81,9 @@ fn a_fork_that_is_not_the_versions_own_is_rejected() {
         err,
         format!(
             "fork {} does not match the fork of version byte {}, which is {}",
-            ForkName::TsukiV2,
-            Version::validium_v1().as_version_byte(),
-            validium_fork()
+            ForkName::Feynman,
+            TSUKI_V2_VERSION_BYTE,
+            ForkName::TsukiV2
         )
-    );
-}
-
-/// Earlier forks also require a parent header even though they publish state-root endpoints.
-#[test]
-fn a_legacy_chunk_without_a_parent_header_is_rejected() {
-    let (parent, blocks) = base_fee_chunk();
-    let mut witness = ChunkWitness::new_scroll(
-        Version::feynman().as_version_byte(),
-        &blocks,
-        B256::ZERO,
-        ForkName::Feynman,
-        parent,
-    );
-    witness.parent_header = None;
-
-    let err = execute(witness).expect_err("a legacy fork also requires a parent header");
-    assert_eq!(
-        err,
-        format!("missing parent header for a {} chunk", ForkName::Feynman)
     );
 }

@@ -198,6 +198,26 @@ impl Version {
     pub fn codec(&self) -> u8 {
         self.codec.into()
     }
+
+    /// Parses a version byte, accepting only TsukiV2 (version byte 12).
+    ///
+    /// The chunk, batch and bundle guests and the chunk executor use this in place of
+    /// [`Version::from`]. Earlier Scroll versions hash chunk and batch public inputs without the
+    /// version byte, and some of them with the same encoding, so a public-input hash does not say
+    /// which version produced it. Refusing every other byte up front means a legacy witness or
+    /// child proof is never aggregated, and the byte is checked before [`Version::from`] could
+    /// panic on an undefined one.
+    pub fn require_tsuki_v2(version_byte: u8) -> Result<Self, String> {
+        let tsuki_v2 = Self::tsuki_v2();
+        if version_byte == tsuki_v2.as_version_byte() {
+            Ok(tsuki_v2)
+        } else {
+            Err(format!(
+                "unsupported version byte {version_byte}: only TsukiV2 (version byte {}) is accepted",
+                tsuki_v2.as_version_byte()
+            ))
+        }
+    }
 }
 
 impl Default for Version {
@@ -260,6 +280,23 @@ mod tests {
     #[should_panic(expected = "hardfork not accepted: tsuki")]
     fn tsuki_fork_name_is_unsupported() {
         let _ = ForkName::from("tsuki");
+    }
+
+    #[test]
+    fn require_tsuki_v2_accepts_only_byte_12() {
+        // 6..=10 are the Scroll versions, 11 is DogeOS's Tsuki, 65 is validium v1, and 0, 13 and
+        // 255 name no version at all. None of them may panic.
+        for byte in [0, 6, 7, 8, 9, 10, 11, 13, 65, 255] {
+            assert_eq!(
+                Version::require_tsuki_v2(byte).unwrap_err(),
+                format!(
+                    "unsupported version byte {byte}: only TsukiV2 (version byte 12) is accepted"
+                ),
+            );
+        }
+        let version = Version::require_tsuki_v2(12).expect("TsukiV2 is accepted");
+        assert_eq!(version.fork, ForkName::TsukiV2);
+        assert_eq!(version.as_version_byte(), 12);
     }
 
     #[test]

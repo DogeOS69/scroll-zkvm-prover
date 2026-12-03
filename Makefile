@@ -89,9 +89,6 @@ test-parent-header-callers:
 	@cargo test $(CARGO_CONFIG_FLAG) --locked -p scroll-zkvm-integration --lib testers::chunk::tests
 	@cargo test $(CARGO_CONFIG_FLAG) --locked -p scroll-zkvm-integration --bin chunk-scanner
 
-test-execute-validium-chunk:
-	@cargo test --release -p scroll-zkvm-integration --test chunk_circuit test_execute_validium -- --exact --nocapture
-
 bench-execute-chunk:
 	@cargo run --release -p scroll-zkvm-integration --bin chunk-benchmark --features perf-metrics -- --profiling
 
@@ -106,9 +103,6 @@ test-execute-batch-fast:
 
 test-execute-bundle:
 	@cargo test $(CARGO_CONFIG_FLAG) --release -p scroll-zkvm-integration --test bundle_circuit test_execute -- --exact --nocapture
-
-test-execute-validium-e2e:
-	@cargo test --release -p scroll-zkvm-integration --test bundle_circuit test_execute_validium -- --exact --nocapture
 
 test-single-chunk:
 	@cargo test $(CARGO_CONFIG_FLAG) --release -p scroll-zkvm-integration --test chunk_circuit setup_prove_verify_single -- --exact --nocapture

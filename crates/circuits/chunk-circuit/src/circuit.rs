@@ -41,7 +41,7 @@ impl Circuit for ChunkCircuit {
     }
 
     fn validate(witness: Self::Witness) -> Self::PublicInputs {
-        let version = Version::from(witness.version);
+        let version = Version::require_tsuki_v2(witness.version).expect("ChunkCircuit");
         assert_eq!(version.fork, witness.fork_name);
         assert_eq!(
             witness.validium.is_some(),

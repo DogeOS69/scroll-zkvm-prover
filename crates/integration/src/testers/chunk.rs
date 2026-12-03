@@ -445,12 +445,6 @@ pub fn preset_chunk_multiple() -> Vec<ChunkTaskGenerator> {
         .expect("must success for preset collections")
 }
 
-pub fn preset_chunk_validium() -> Vec<ChunkTaskGenerator> {
-    let block_range = vec![347..=355, 356..=360, 361..=370, 371..=375, 376..=397];
-    create_canonical_tasks(Version::validium_v1(), block_range.into_iter())
-        .expect("must succeed for preset collection")
-}
-
 pub fn exec_chunk(wit: &ChunkWitness) -> eyre::Result<(ExecutionResult, u64)> {
     let blk = wit.blocks[0].header.number;
     println!(

@@ -28,8 +28,8 @@ pub fn execute(witness: ChunkWitness) -> Result<ChunkInfo, String> {
     if witness.blocks.is_empty() {
         return Err("a chunk has no blocks".to_string());
     }
-    check_version_fork(&witness)?;
-    check_validium_inputs(&witness)?;
+    let version = check_version_fork(&witness)?;
+    check_validium_inputs(&witness, version)?;
     check_parent_header(&witness)?;
 
     let chain = Chain::from_id(witness.blocks[0].chain_id);
@@ -135,22 +135,23 @@ pub fn execute(witness: ChunkWitness) -> Result<ChunkInfo, String> {
     Ok(chunk_info)
 }
 
-/// The fork the chunk claims has to be the fork its version byte names.
+/// The version byte has to be TsukiV2's, and the fork the chunk claims has to be the fork it names.
 ///
-/// `fork_name` selects the endpoint semantics and base-fee rules, while `version` selects the
+/// Only TsukiV2 is accepted, as in the guest: earlier versions' public inputs do not commit to
+/// the version that produced them. `fork_name` selects the endpoint semantics and base-fee rules, while `version` selects the
 /// public-input layout the result is serialised into. The guest asserts the same equality before
 /// it commits anything, so a proof
 /// cannot pair the legacy state-root path with a TsukiV2 public input; this is the host-side half, so
 /// that metadata derived outside the guest cannot either.
-fn check_version_fork(witness: &ChunkWitness) -> Result<(), String> {
-    let version = Version::from(witness.version);
+fn check_version_fork(witness: &ChunkWitness) -> Result<Version, String> {
+    let version = Version::require_tsuki_v2(witness.version)?;
     if version.fork != witness.fork_name {
         return Err(format!(
             "fork {} does not match the fork of version byte {}, which is {}",
             witness.fork_name, witness.version, version.fork
         ));
     }
-    Ok(())
+    Ok(version)
 }
 
 /// Every supported fork requires a parent header for SBV's header and pre-state validation.
@@ -167,8 +168,7 @@ fn check_parent_header(witness: &ChunkWitness) -> Result<(), String> {
 /// Validium inputs must be present exactly when the version's domain is validium, with one list
 /// of validium transactions per block. Otherwise the rolling message queue hash would cover a
 /// different set of L1 messages from the one that was executed.
-fn check_validium_inputs(witness: &ChunkWitness) -> Result<(), String> {
-    let version = Version::from(witness.version);
+fn check_validium_inputs(witness: &ChunkWitness, version: Version) -> Result<(), String> {
     match &witness.validium {
         Some(_) if !version.is_validium() => Err(format!(
             "validium inputs supplied for a {:?} domain chunk",

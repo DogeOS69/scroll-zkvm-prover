@@ -38,7 +38,7 @@ impl Circuit for BundleCircuit {
     }
 
     fn validate(witness: Self::Witness) -> Self::PublicInputs {
-        let version = Version::from(witness.version);
+        let version = Version::require_tsuki_v2(witness.version).expect("BundleCircuit");
         assert_eq!(version.fork, witness.fork_name);
 
         (BundleInfo::from(&witness), version)
@@ -66,7 +66,7 @@ impl AggCircuit for BundleCircuit {
     }
 
     fn aggregated_public_inputs(witness: &Self::Witness) -> Vec<Self::AggregatedPublicInputs> {
-        let version = Version::from(witness.version);
+        let version = Version::require_tsuki_v2(witness.version).expect("BundleCircuit");
         witness
             .batch_infos
             .iter()

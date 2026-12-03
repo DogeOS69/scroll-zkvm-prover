@@ -45,7 +45,7 @@ impl Circuit for BatchCircuit {
     }
 
     fn validate(witness: Self::Witness) -> Self::PublicInputs {
-        let version = Version::from(witness.version);
+        let version = Version::require_tsuki_v2(witness.version).expect("BatchCircuit");
         assert_eq!(version.fork, witness.fork_name);
 
         (BatchInfo::from(&witness), version)
@@ -73,7 +73,7 @@ impl AggCircuit for BatchCircuit {
     }
 
     fn aggregated_public_inputs(witness: &Self::Witness) -> Vec<Self::AggregatedPublicInputs> {
-        let version = Version::from(witness.version);
+        let version = Version::require_tsuki_v2(witness.version).expect("BatchCircuit");
         witness
             .chunk_infos
             .iter()
