@@ -3,8 +3,10 @@ set -eu
 
 : "${OPENVM_RUST_TOOLCHAIN:=nightly-2026-03-17}"
 
+revision=$(git rev-parse --verify HEAD 2>/dev/null || true)
 docker build --platform linux/amd64 \
   --build-arg OPENVM_RUST_TOOLCHAIN="${OPENVM_RUST_TOOLCHAIN}" \
+  --build-arg SCROLL_ZKVM_GIT_REVISION="$revision" \
   -t build-guest:local .
 
 container_id=$(docker create --platform linux/amd64 build-guest:local make build-guest-local)
