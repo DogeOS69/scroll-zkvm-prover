@@ -1,14 +1,12 @@
 use openvm_sdk::commit::AppExecutionCommit;
 use openvm_sdk::keygen::AggVerifyingKey;
 use openvm_sdk::{Sdk, commit::CommitBytes};
-use scroll_zkvm_types::proof::OpenVmEvmProof;
 use scroll_zkvm_types::{proof::StarkProof, utils::serialize_vk};
 use std::path::Path;
 
 pub use scroll_zkvm_types::zkvm::AGG_STARK_PROVING_KEY;
 
 pub struct UniversalVerifier {
-    pub evm_verifier: Vec<u8>,
     pub loaded_agg_vk: AggVerifyingKey,
 }
 
@@ -19,15 +17,6 @@ impl UniversalVerifier {
         vk: &[u8],
     ) -> eyre::Result<()> {
         let prog_commit = serialize_vk::deserialize(vk);
-
-        /*
-        if stark_proof.exe_commitment != prog_commit.exe {
-            eyre::bail!("evm: mismatch EXE commitment");
-        }
-        if stark_proof.vm_commitment != prog_commit.vm {
-            eyre::bail!("evm: mismatch VM commitment");
-        }
-        */
 
         use openvm_continuations::verifier::internal::types::VmStarkProof;
         let vm_stark_proof = VmStarkProof {
@@ -43,10 +32,9 @@ impl UniversalVerifier {
         Ok(())
     }
 
+    /// Load `root_verifier_vk`, falling back to the lazy aggregation key if unavailable.
     pub fn setup<P: AsRef<Path>>(path_verifier: P) -> eyre::Result<Self> {
-        let path_verifier_code = path_verifier.as_ref().join("verifier.bin");
         let path_agg_vk = path_verifier.as_ref().join("root_verifier_vk");
-        let evm_verifier = std::fs::read(path_verifier_code)?;
 
         let loaded_agg_vk = openvm_sdk::fs::read_object_from_file(path_agg_vk).unwrap_or_else(
             |_|{
@@ -55,31 +43,10 @@ impl UniversalVerifier {
             }
         );
 
-        Ok(Self {
-            evm_verifier,
-            loaded_agg_vk,
-        })
+        Ok(Self { loaded_agg_vk })
     }
 
     pub fn verify_stark_proof(&self, stark_proof: &StarkProof, vk: &[u8]) -> eyre::Result<()> {
         Self::verify_stark_proof_with_vk(&self.loaded_agg_vk, stark_proof, vk)
-    }
-
-    /// Not used by DogeOS and must not be relied on: the EVM check runs on an Ethereum EVM, not
-    /// DogeOS chain rules. See [`crate::evm`].
-    pub fn verify_evm_proof(&self, evm_proof: &OpenVmEvmProof, vk: &[u8]) -> eyre::Result<()> {
-        let prog_commit = serialize_vk::deserialize(vk);
-
-        if evm_proof.app_commit.app_exe_commit.to_u32_digest() != prog_commit.exe {
-            eyre::bail!("evm: mismatch EXE commitment");
-        }
-        if evm_proof.app_commit.app_vm_commit.to_u32_digest() != prog_commit.vm {
-            eyre::bail!("evm: mismatch VM commitment");
-        }
-
-        crate::evm::verify_evm_proof(&self.evm_verifier, evm_proof)
-            .map_err(|e| eyre::eyre!("evm execute fail {e}"))?;
-
-        Ok(())
     }
 }

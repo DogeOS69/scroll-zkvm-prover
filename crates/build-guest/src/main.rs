@@ -11,7 +11,7 @@
 //!
 //! ## OpenVM Assets Generation:
 //! 1. Generates root verifier assembly code
-//! 2. Creates EVM verifier contract (Solidity) and bytecode
+//! 2. Writes the STARK aggregation verifying key
 //!
 //! ## Usage:
 //! ```bash
@@ -45,15 +45,12 @@ use openvm_sdk::{
     prover::AppProver,
 };
 use scroll_zkvm_types::zkvm::AGG_STARK_PROVING_KEY;
-use snark_verifier_sdk::snark_verifier::loader::evm::compile_solidity;
 use std::{
     env, fs,
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
 };
-
-mod verifier;
 
 #[derive(Debug, Clone, ValueEnum)]
 enum OutputMode {
@@ -262,7 +259,7 @@ fn generate_root_verifier(workspace_dir: &Path, force_overwrite: bool) -> Result
     // Check if file exists and skip if in auto mode
     if !force_overwrite && root_verifier_path.exists() {
         println!(
-            "{LOG_PREFIX} Root verifier already exists, skipping (use --output-mode force to overwrite)"
+            "{LOG_PREFIX} Root verifier already exists, skipping (use --mode force to overwrite)"
         );
         return Ok(());
     }
@@ -278,45 +275,19 @@ fn generate_root_verifier(workspace_dir: &Path, force_overwrite: bool) -> Result
     Ok(())
 }
 
-fn generate_evm_verifier(
-    verifier_output_dir: &PathBuf,
-    recompute_mode: bool,
-    force_overwrite: bool,
-) -> Result<()> {
-    println!("{LOG_PREFIX} === Dumping EVM VERIFIER ===");
-    let path_verifier_sol = verifier_output_dir.join("verifier.sol");
-    let path_verifier_bin = verifier_output_dir.join("verifier.bin");
-    let path_root_agg_pk = verifier_output_dir.join("root_verifier_vk");
-
-    if force_overwrite || !path_root_agg_pk.exists() {
-        write_object_to_file(&path_root_agg_pk, AGG_STARK_PROVING_KEY.get_agg_vk())
-            .expect("fail to write");
-    }
-
-    // Check if files exist and skip if in auto mode
-    if !force_overwrite && path_verifier_sol.exists() && path_verifier_bin.exists() {
+/// Writes the STARK aggregation verifying key, preserving existing assets in auto mode.
+fn generate_aggregation_vk(verifier_output_dir: &Path, force_overwrite: bool) -> Result<()> {
+    let path_root_agg_vk = verifier_output_dir.join("root_verifier_vk");
+    if !force_overwrite && path_root_agg_vk.exists() {
         println!(
-            "{LOG_PREFIX} EVM verifier files already exist, skipping (use --output-mode force to overwrite)"
+            "{LOG_PREFIX} Aggregation VK already exists, skipping (use --mode force to overwrite)"
         );
         return Ok(());
     }
 
-    if let Some(parent) = path_verifier_bin.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let verifier_sol = if recompute_mode {
-        verifier::generate_evm_verifier()?
-    } else {
-        verifier::download_evm_verifier()?
-    };
-    fs::write(&path_verifier_sol, &verifier_sol)?;
-    println!("{LOG_PREFIX} verifier_sol written to {path_verifier_sol:?}");
-
-    let verifier_bin = compile_solidity(&verifier_sol);
-    fs::write(&path_verifier_bin, &verifier_bin)?;
-    println!("{LOG_PREFIX} verifier_bin written to {path_verifier_bin:?}");
-
+    fs::create_dir_all(verifier_output_dir)?;
+    write_object_to_file(&path_root_agg_vk, AGG_STARK_PROVING_KEY.get_agg_vk())?;
+    println!("{LOG_PREFIX} Aggregation VK written to {path_root_agg_vk:?}");
     Ok(())
 }
 
@@ -325,16 +296,9 @@ fn generate_openvm_assets(
     release_output_dir: &PathBuf,
     force_overwrite: bool,
 ) -> Result<()> {
-    // to use the 'foundry.toml'
     env::set_current_dir(workspace_dir)?;
-
     generate_root_verifier(workspace_dir, force_overwrite)?;
-    let recompute_mode = env::var("RECOMPUTE_MODE").is_ok_and(|value| value == "yes");
-    generate_evm_verifier(
-        &release_output_dir.join("verifier"),
-        recompute_mode,
-        force_overwrite,
-    )?;
+    generate_aggregation_vk(&release_output_dir.join("verifier"), force_overwrite)?;
     Ok(())
 }
 

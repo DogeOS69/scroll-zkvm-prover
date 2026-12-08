@@ -17,18 +17,6 @@ else
 CARGO_CONFIG_FLAG =
 endif
 
-SRS_PARAMS_DIR := $(HOME)/.openvm/params
-SRS_PARAMS_URL := https://circuit-release.s3.us-west-2.amazonaws.com/scroll-zkvm/params
-SRS_PARAMS := $(SRS_PARAMS_DIR)/kzg_bn254_22.srs $(SRS_PARAMS_DIR)/kzg_bn254_24.srs
-
-# Download params if missing
-$(SRS_PARAMS_DIR)/%.srs:
-	@mkdir -p $(SRS_PARAMS_DIR)
-	@if [ ! -f "$@" ]; then \
-		echo "Fetching $(@F) from $(SRS_PARAMS_URL)"; \
-		wget -q -O "$@" "$(SRS_PARAMS_URL)/$(@F)"; \
-	fi
-
 download-release:
 	bash download-release.sh
 
@@ -56,9 +44,6 @@ clean-build-guest: clean-guest build-guest
 
 profile-chunk:
 	@GUEST_PROFILING=true cargo test $(CARGO_CONFIG_FLAG) --release -p scroll-zkvm-integration --test chunk_circuit guest_profiling -- --exact --nocapture
-
-export-onchain-verifier:
-	@cargo test $(CARGO_CONFIG_FLAG) --release -p scroll-zkvm-integration --test onchain_verifier export_onchain_verifier -- --exact --nocapture
 
 test-execute-chunk:
 	@cargo test $(CARGO_CONFIG_FLAG) --release -p scroll-zkvm-integration --test chunk_circuit test_execute -- --exact --nocapture

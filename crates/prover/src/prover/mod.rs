@@ -19,7 +19,7 @@ use openvm_sdk::{
     config::{AppConfig, SdkVmConfig},
     prover::StarkProver,
 };
-use scroll_zkvm_types::{proof::OpenVmEvmProof, types_agg::ProgramCommitment, utils::serialize_vk};
+use scroll_zkvm_types::{types_agg::ProgramCommitment, utils::serialize_vk};
 use scroll_zkvm_verifier::verifier::{AGG_STARK_PROVING_KEY, UniversalVerifier};
 use tracing::instrument;
 
@@ -162,31 +162,10 @@ impl Prover {
         serialize_vk::serialize(&self.get_app_commitment())
     }
 
-    /// Pick up the actual vk (serialized) for evm proof, would be empty if prover
-    /// do not contain evm prover
-    pub fn get_evm_vk(&self) -> Vec<u8> {
-        let sdk = self.get_sdk().expect("Failed to initialize SDK");
-        scroll_zkvm_verifier::evm::serialize_vk(sdk.halo2_pk().wrapper.pinning.pk.get_vk())
-    }
-
     /// Generate and verify a STARK proof for the task.
-    ///
-    /// SNARK/EVM proofs are not supported in this fork: `with_snark = true` returns an error
-    /// before any proving work, so this never returns an unverified proof. The flag is kept
-    /// only so existing callers, which all pass `false`, keep compiling.
     #[instrument("Prover::gen_proof_universal", skip_all, fields(task_id))]
-    pub fn gen_proof_universal(
-        &mut self,
-        task: &impl ProvingTask,
-        with_snark: bool,
-    ) -> Result<ProofEnum, Error> {
+    pub fn gen_proof_universal(&mut self, task: &impl ProvingTask) -> Result<ProofEnum, Error> {
         let task_id = task.identifier();
-        if with_snark {
-            return Err(Error::GenProof(
-                "SNARK/EVM proofs are not supported in this fork; call with with_snark = false"
-                    .to_string(),
-            ));
-        }
         tracing::debug!(name: "generate_root_verifier_input", task_id);
 
         let stdin = task.build_guest_input();
@@ -278,23 +257,6 @@ impl Prover {
             .map_err(|e| Error::VerifyProof(e.to_string()))?;
         tracing::info!("verifing stark proof done");
         Ok(proof)
-    }
-
-    /// Generate an [evm proof][evm_proof].
-    ///
-    /// Not used by DogeOS and not supported in this fork. The returned proof is NOT verified;
-    /// callers must verify it separately.
-    ///
-    /// [evm_proof][openvm_native_recursion::halo2::EvmProof]
-    pub fn gen_proof_snark(&mut self, stdin: StdIn) -> Result<OpenVmEvmProof, Error> {
-        self.execute_and_check(&stdin)?;
-
-        let sdk = self.get_sdk()?;
-        let evm_proof = sdk
-            .prove_evm(self.app_exe.clone(), stdin)
-            .map_err(|e| Error::GenProof(format!("{}", e)))?;
-
-        Ok(evm_proof)
     }
 }
 
