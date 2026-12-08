@@ -121,24 +121,29 @@ fn e2e() -> eyre::Result<()> {
 
     prover.trusted_stark_vk()?;
     prover.reset();
-    // A cache hit must not bypass proving in this regression.
-    let batch_proof = prover.gen_proof_universal(&task)?;
     let result = metadata_from_batch_witnesses(&witness)?;
-    assert_eq!(
-        batch_proof.public_values(),
-        result
-            .pi_hash_by_version(Version::tsuki_v2())
-            .as_slice()
-            .iter()
-            .copied()
-            .map(u32::from)
-            .collect::<Vec<_>>(),
-    );
-    UniversalVerifier::verify_stark_proof_with_vk(
-        &load_stark_vk("batch")?,
-        batch_proof.as_stark_proof().unwrap(),
-        &prover.get_app_vk(),
-    )?;
+    let batch_key = load_stark_vk("batch")?;
+    // Prove twice with the same Prover and no reset or proof-cache shortcut.
+    // The second proof must open the initial deferral tree, not the first final state.
+    for attempt in 1..=2 {
+        tracing::info!(attempt, "proving batch with the same Prover");
+        let batch_proof = prover.gen_proof_universal(&task)?;
+        assert_eq!(
+            batch_proof.public_values(),
+            result
+                .pi_hash_by_version(Version::tsuki_v2())
+                .as_slice()
+                .iter()
+                .copied()
+                .map(u32::from)
+                .collect::<Vec<_>>(),
+        );
+        UniversalVerifier::verify_stark_proof_with_vk(
+            &batch_key,
+            batch_proof.as_stark_proof().unwrap(),
+            &prover.get_app_vk(),
+        )?;
+    }
     Ok(())
 }
 

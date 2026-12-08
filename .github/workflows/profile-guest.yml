@@ -12,32 +12,36 @@ permissions:
 
 jobs:
   profile-guest:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    # workflow_run has a privileged context: never execute PR or fork code here.
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.head_repository.full_name == github.repository
+          && (github.event.workflow_run.event == 'push'
+              || github.event.workflow_run.event == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download matching guest assets
         uses: actions/download-artifact@v4
         with:
-          pattern: guest-build-*
-          merge-multiple: true
+          name: guest-build-${{ github.event.workflow_run.head_sha }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/guest-build
 
-      - name: Read the source revision from the artifact
-        id: source
+      - name: Verify artifact revision against the trusted run
         shell: bash
         env:
           GUEST_ASSETS: ${{ runner.temp }}/guest-build
+          TRUSTED_REVISION: ${{ github.event.workflow_run.head_sha }}
         run: |
+          [[ "$TRUSTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
           revision=$(cat "$GUEST_ASSETS/guest-build-source.txt")
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          test "$revision" = "$TRUSTED_REVISION"
 
       - name: Check out the guest build revision
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.source.outputs.revision }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
       - name: Set up Rust

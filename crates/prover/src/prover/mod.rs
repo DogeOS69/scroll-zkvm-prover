@@ -266,6 +266,17 @@ impl Prover {
         let total_cycles = self.execute_and_check(&stdin)?;
         let execution_time_mills = t.elapsed().as_millis() as u64;
 
+        if self.deferral.is_some() {
+            // OpenVM 2.0.2 snapshots deferral memory before AppProver resets
+            // execution. A reused instance would snapshot the previous final
+            // state. Keep the SDK/keys, but start each batch with fresh memory.
+            drop(self.stark_prover.take());
+            let prover = self
+                .get_sdk()?
+                .prover(self.app_exe.clone())
+                .map_err(|e| Error::Keygen(e.to_string()))?;
+            self.stark_prover = OnceLock::from(prover);
+        }
         let vk = self.trusted_stark_vk()?;
         let t = std::time::Instant::now();
         let prover = self

@@ -1,6 +1,10 @@
 //! Build and package the chunk and batch OpenVM 2 guests and their STARK keys.
 
-use std::{collections::BTreeMap, env, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use clap::{Parser, ValueEnum};
 use eyre::{Result, bail, ensure};
@@ -64,6 +68,7 @@ fn write_commitment(path: &Path, commitment: [u32; 8]) -> Result<()> {
 
 fn write_stark_vk(path: &Path, key: &VmStarkVerifyingKey, mode: OutputMode) -> Result<()> {
     let temporary = path.with_extension("vk.tmp");
+    let _cleanup = TemporaryVk(temporary.clone());
     write_vk_to_file(&temporary, key)?;
     if matches!(mode, OutputMode::Auto)
         && path.try_exists()?
@@ -73,6 +78,24 @@ fn write_stark_vk(path: &Path, key: &VmStarkVerifyingKey, mode: OutputMode) -> R
     } else {
         fs::rename(temporary, path)?;
     }
+    Ok(())
+}
+
+/// Remove a partial key on every exit path, including serialization/read/rename failures.
+struct TemporaryVk(PathBuf);
+
+impl Drop for TemporaryVk {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn check_chunk_only_output(output: &Path) -> Result<()> {
+    ensure!(
+        !output.join("batch").try_exists()?
+            && !output.join("verifier/batch_stark.vk").try_exists()?,
+        "choose a fresh --output directory for a chunk-only build"
+    );
     Ok(())
 }
 
@@ -92,19 +115,15 @@ fn main() -> Result<()> {
     let elf_dir = get_dir_with_profile(metadata.target_directory.as_std_path(), PROFILE, false);
     let output = workspace.join("releases").join(&cli.output);
     let verifier = output.join("verifier");
-    fs::create_dir_all(&verifier)?;
 
     let selection = env::var("BUILD_PROJECT").unwrap_or_else(|_| "chunk,batch".into());
     let projects = projects(&selection)?;
     // When building only chunk, keep other assets out of the active release's verifier registry.
     // Build the full release together to update chunk and batch as a matching pair.
     if projects == ["chunk"] {
-        let batch_vk = verifier.join("batch_stark.vk");
-        ensure!(
-            !batch_vk.try_exists()?,
-            "choose a fresh --output directory for a chunk-only build"
-        );
+        check_chunk_only_output(&output)?;
     }
+    fs::create_dir_all(&verifier)?;
     let mut program_vks = BTreeMap::new();
     let mut child_vk = None;
 

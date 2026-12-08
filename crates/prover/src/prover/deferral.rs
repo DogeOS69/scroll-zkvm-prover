@@ -121,8 +121,13 @@ impl StarkDeferral {
     ) -> Result<Self, Error> {
         let child_commit = serialize_vk::serialize(&program_commitment(&child.baseline));
         let prover = configure_stark_deferral(config, &child)?;
-        let cached_commit = config.app_vm_config.deferral.as_ref().unwrap().circuits[0]
-            .commit
+        // Fold the verify circuit's child-VK PCS commitment into each input. The
+        // VM config's circuit commitment authenticates the entire aggregation
+        // chain and is a different value.
+        let cached_commit = prover.multi_deferral_circuit_prover.single_circuit_provers
+            [VERIFY_STARK_INDEX as usize]
+            .def_circuit_prover
+            .cached_commits()[0]
             .into();
         Ok(Self {
             child,
@@ -178,10 +183,55 @@ impl StarkDeferral {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openvm_circuit::arch::instructions::{
+        LocalOpcode, SystemOpcode, exe::VmExe, instruction::Instruction, program::Program,
+    };
     use openvm_sdk_config::deferral::DeferralConfig;
+    use openvm_stark_sdk::config::{DEFAULT_APP_L_SKIP, app_params_with_100_bits_security};
 
     fn batch_source_config() -> AppConfig<SdkVmConfig> {
         toml::from_str(include_str!("../../../circuits/batch-circuit/openvm.toml")).unwrap()
+    }
+
+    #[test]
+    fn deferral_input_uses_child_vk_pcs_commit_not_circuit_chain_commit() {
+        // Keygen only: a one-instruction host fixture needs no guest compiler or proof.
+        let sdk = crate::build_guest_sdk(
+            AppConfig::riscv32(app_params_with_100_bits_security(DEFAULT_APP_L_SKIP + 11)),
+            None,
+        )
+        .unwrap();
+        let exe = VmExe::new(Program::<F>::from_instructions(&[Instruction::from_isize(
+            SystemOpcode::TERMINATE.global_opcode(),
+            0,
+            0,
+            0,
+            0,
+            0,
+        )]));
+        let child_prover = sdk.prover(Arc::new(exe)).unwrap();
+        let child = VmStarkVerifyingKey {
+            mvk: sdk.agg_vk().as_ref().clone(),
+            baseline: child_prover.generate_baseline(),
+        };
+        // Independently obtain the PCS commitment from the child's recursive
+        // prover, whose VK is consumed by the verify-STARK deferral circuit.
+        let expected = child_prover
+            .agg_prover
+            .internal_recursive_prover
+            .get_self_vk_pcs_data()
+            .unwrap()
+            .commitment;
+        let mut config = batch_source_config();
+        let deferral = StarkDeferral::new(&mut config, child).unwrap();
+        let circuit_commit: Digest = config.app_vm_config.deferral.unwrap().circuits[0]
+            .commit
+            .into();
+        assert_ne!(
+            expected, circuit_commit,
+            "the two commitment types must differ"
+        );
+        assert_eq!(deferral.cached_commit, expected);
     }
 
     #[test]
