@@ -4682,6 +4682,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openvm-keccak256"
+version = "2.0.2"
+source = "git+https://github.com/openvm-org/openvm.git?tag=v2.0.2#59a69b8b0cbee7011ac978e4cc07707ee3681944"
+dependencies = [
+ "openvm-keccak256-guest",
+ "spin 0.10.0",
+]
+
+[[package]]
 name = "openvm-keccak256-circuit"
 version = "2.0.2"
 source = "git+https://github.com/openvm-org/openvm.git?tag=v2.0.2#59a69b8b0cbee7011ac978e4cc07707ee3681944"
@@ -7270,7 +7279,7 @@ dependencies = [
  "openvm",
  "openvm-algebra-guest",
  "openvm-ecc-guest",
- "openvm-keccak256-guest",
+ "openvm-keccak256",
  "openvm-pairing",
  "openvm-sha2-guest",
  "scroll-zkvm-types-batch",
@@ -7308,7 +7317,7 @@ dependencies = [
  "openvm-algebra-guest",
  "openvm-bigint-guest",
  "openvm-ecc-guest",
- "openvm-keccak256-guest",
+ "openvm-keccak256",
  "openvm-pairing",
  "openvm-pairing-guest",
  "openvm-rv32im-guest",

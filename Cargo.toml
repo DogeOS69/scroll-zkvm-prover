@@ -36,7 +36,7 @@ openvm-k256 = { git = "https://github.com/openvm-org/openvm.git", tag = "v2.0.2"
   "std",
 ] }
 openvm-pairing = { git = "https://github.com/openvm-org/openvm.git", tag = "v2.0.2" }
-openvm-keccak256-guest = { git = "https://github.com/openvm-org/openvm.git", tag = "v2.0.2", default-features = false }
+openvm-keccak256 = { git = "https://github.com/openvm-org/openvm.git", tag = "v2.0.2", default-features = false }
 openvm-algebra-guest = { git = "https://github.com/openvm-org/openvm.git", tag = "v2.0.2", default-features = false }
 openvm-ecc-guest = { git = "https://github.com/openvm-org/openvm.git", tag = "v2.0.2", default-features = false }
 openvm-bigint-guest = { git = "https://github.com/openvm-org/openvm.git", tag = "v2.0.2", default-features = false }
