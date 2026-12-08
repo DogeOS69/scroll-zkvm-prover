@@ -5,6 +5,9 @@ The workspace pins OpenVM v2.0.2 and the matching STARK backend v2.0.1. Host and
 use `nightly-2026-03-17` by default. The DogeOS execution stack stays on SBV and dogeos-reth
 `tsuki-v0.14.3`, Reth `tsuki-v0.14`, and DogeOS REVM `tsuki-v0.13`.
 
+See the [single RTX 3090 validation report](openvm-v2-rtx3090-validation.md) for
+verified CUDA results, the OpenVM 1.7 comparison, reproduction steps and caveats.
+
 ## Build and deploy matching assets
 
 1. Run `make build-guest` for the canonical Linux AMD64 assets. The builder always builds chunk
