@@ -70,10 +70,10 @@ pub fn configure_stark_deferral(
         }
     }
     let memory = &config.app_vm_config.system.config.memory_config;
-    if !memory
+    if memory
         .addr_spaces
         .get(DEFERRAL_AS as usize)
-        .is_some_and(|space| space.num_cells > 0)
+        .is_none_or(|space| space.num_cells == 0)
     {
         return Err(Error::Keygen(
             "batch VM configuration has no deferral address space".into(),

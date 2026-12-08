@@ -1,9 +1,8 @@
 use cargo_metadata::MetadataCommand;
 use once_cell::sync::OnceCell;
-use openvm_sdk::{Sdk, StdIn};
+use openvm_sdk::StdIn;
 use scroll_zkvm_prover::{
     Prover,
-    setup::{read_app_config, read_app_exe},
     utils::{read_json, vm::ExecutionResult, write_json},
 };
 use scroll_zkvm_types::{
@@ -12,8 +11,9 @@ use scroll_zkvm_types::{
     public_inputs::{ForkName, Version},
     types_agg::ProgramCommitment,
     utils::serialize_vk,
+    zkvm::{VmStarkVerifyingKey, program_commitment},
 };
-use scroll_zkvm_verifier::verifier::{AGG_STARK_PROVING_KEY, UniversalVerifier};
+use scroll_zkvm_verifier::verifier::UniversalVerifier;
 use std::collections::HashMap;
 use std::{
     path::{Path, PathBuf},
@@ -190,9 +190,11 @@ pub trait ProverTester {
             path_app_config,
             ..Default::default()
         };
-        let prover = Prover::setup(config, Some(Self::NAME))?;
+        Self::initialize_prover(config)
+    }
 
-        Ok(prover)
+    fn initialize_prover(config: scroll_zkvm_prover::ProverConfig) -> eyre::Result<Prover> {
+        Ok(Prover::setup(config, Some(Self::NAME))?)
     }
 
     /// File descriptor for the proof saved to disc.
@@ -215,12 +217,9 @@ pub trait ProverTester {
         })
     }
 
-    fn build_guest_input<'a>(
-        witness: &Self::Witness,
-        aggregated_proofs: impl Iterator<Item = &'a StarkProof>,
-    ) -> eyre::Result<StdIn> {
-        use scroll_zkvm_prover::task::ProvingTask;
-        Ok(Self::build_universal_task(witness, aggregated_proofs)?.build_guest_input())
+    /// Build witness-only input for chunk execution or low-level guest tests.
+    fn build_guest_input(witness: &Self::Witness) -> eyre::Result<StdIn> {
+        Ok(StdIn::from_bytes(&witness.archive()?))
     }
 }
 
@@ -240,7 +239,8 @@ impl TaskProver for Prover {
     }
 
     fn get_vk(&mut self) -> eyre::Result<Vec<u8>> {
-        Ok(self.get_app_vk())
+        let key = self.trusted_stark_vk()?;
+        Ok(serialize_vk::serialize(&program_commitment(&key.baseline)))
     }
 }
 
@@ -323,25 +323,22 @@ pub fn tester_execute<T: ProverTester>(
     witness: &T::Witness,
     proofs: &[ProofEnum],
 ) -> eyre::Result<ExecutionResult> {
-    let (path_app_config, path_app_exe) = T::load()?;
-    let app_exe = read_app_exe(&path_app_exe)?;
-    let app_config = read_app_config(&path_app_config)?;
-    let stdin = T::build_guest_input(
+    let prover = T::load_prover()?;
+    let task = T::build_universal_task(
         witness,
         proofs
             .iter()
             .map(|p| p.as_stark_proof().expect("must be stark proof")),
     )?;
+    let (stdin, _) = prover.prepare_task_input(&task)?;
+    Ok(prover.execute_and_check_with_full_result(&stdin)?)
+}
 
-    let app_vm_config = app_config.app_vm_config.clone();
-    let sdk = Sdk::new(app_config)?;
-    let ret = scroll_zkvm_prover::utils::vm::execute_guest(
-        &sdk,
-        app_vm_config.as_ref(),
-        app_exe,
-        &stdin,
-    )?;
-    Ok(ret)
+pub fn load_stark_vk(circuit: &str) -> eyre::Result<VmStarkVerifyingKey> {
+    let path = ASSET_BASE_DIR
+        .join("verifier")
+        .join(format!("{circuit}_stark.vk"));
+    openvm_sdk::fs::read_object_from_file(path)
 }
 
 /// End-to-end test for proving witnesses of the same prover.
@@ -386,7 +383,7 @@ pub fn prove_verify<T: ProverTester>(
 
     // Verify proof.
     UniversalVerifier::verify_stark_proof_with_vk(
-        &AGG_STARK_PROVING_KEY.get_agg_vk(),
+        &load_stark_vk(T::NAME)?,
         proof.as_stark_proof().expect("should be stark proof"),
         &vk,
     )?;
@@ -407,6 +404,10 @@ fn load_program_commitments() -> eyre::Result<HashMap<String, ProgramCommitment>
         let commitment_bytes = hex::decode(&commitment_string)
             .or_else(|_| BASE64_STANDARD.decode(commitment_string))
             .map_err(|_| eyre::eyre!("Failed to decode program commitment for {}", program))?;
+        eyre::ensure!(
+            commitment_bytes.len() == 64,
+            "invalid {program} commitment length"
+        );
         let commitment = serialize_vk::deserialize(&commitment_bytes);
         result.insert(program, commitment);
     }
