@@ -5,11 +5,23 @@ Critical context for AI agents working on this repo. Read this before making cha
 ## Project Structure
 
 - **Guest circuits**: `crates/circuits/{chunk,batch}-circuit/` — RISC-V ELFs compiled to `.vmexe`
-- **Build tool**: `crates/build-guest/` — generates guest assets, commitments, verifier contract
-- **Host prover**: `crates/prover/` — loads guest executables and runs STARK/SNARK proving
+- **Build tool**: `crates/build-guest/` — generates guest assets, commitments, and STARK aggregation verifier assets
+- **Host prover**: `crates/prover/` — loads guest executables and runs STARK proving
 - **Integration tests**: `crates/integration/` — end-to-end tests (chunk → batch)
 - **Asset outputs**: `releases/dev/{chunk,batch,verifier}/`
 - **Test outputs**: `.output/` — cached proofs and intermediate artifacts
+
+## STARK-only Proving
+
+Ethereum SNARK/EVM proving and verification are removed. The prover API is
+`gen_proof_universal(&task)`, and `ProofEnum` contains only `Stark` while keeping
+its untagged serialization and Option-returning STARK accessors. Former EVM JSON
+is a deserialization error. See README migration notes for downstream changes.
+
+Guest builds generate app assets, root verifier assembly, and aggregation VKs.
+They do not need Solidity tooling or Halo2 SRS parameters. Root assembly and
+aggregation VK generation preserve existing files in auto mode and regenerate
+in force mode; app assets are always rebuilt.
 
 ## OpenVM Version Sensitivity
 
@@ -17,42 +29,30 @@ This project uses **OpenVM** as its ZKVM. Guest executables (`.vmexe`) and host 
 
 - The guest/host data layout (hint streams, public inputs)
 - The `root_verifier.asm` format
-- The Halo2 SRS degree requirement (e.g. `k=23` → `k=24`)
-- The EVM verifier contract ABI
 - Field algebra APIs (`from_canonical_u32` → `from_int`)
 - ECC constructor signatures (some became `unsafe`)
 
 ### After ANY OpenVM version upgrade, you MUST:
 
-1. **Update the hardcoded version string** in `crates/build-guest/src/verifier.rs`:
-   ```rust
-   let openvm_version = "v1.6"; // MUST match Cargo.toml git rev
-   ```
-
-2. **Force-rebuild ALL guest assets** (auto mode skips existing files):
+1. **Force-rebuild ALL guest assets** (auto mode keeps existing root assembly and aggregation VK files):
    ```bash
    cargo run --release -p scroll-zkvm-build-guest -- --mode force
    ```
-   This regenerates: `app.elf`, `app.vmexe`, `root_verifier.asm`, commitment `.rs` files, and `openVmVk.json`.
+   This regenerates: `app.elf`, `app.vmexe`, `root_verifier.asm`, `root_verifier_vk`, commitment `.rs` files, and `openVmVk.json`.
    The build defaults `OPENVM_RUST_TOOLCHAIN` to `nightly-2026-03-17`. Set that
    environment variable explicitly to select a different guest compiler; doing
    so changes the executable commitment. Use `make build-guest` before committing
    generated commitments so the result matches the Dockerized CI build path.
 
-3. **Verify commitments were updated** — check that `*_exe_commit.rs` and `*_vm_commit.rs` files changed, and that `openVmVk.json` timestamps are fresh.
+2. **Verify commitments were updated** — check that `*_exe_commit.rs` and `*_vm_commit.rs` files changed, and that `openVmVk.json` timestamps are fresh.
 
-4. **Clear global OpenVM caches** in `~/.openvm/`:
+3. **Clear global OpenVM caches** in `~/.openvm/`:
    ```bash
    rm -f ~/.openvm/agg_stark.pk ~/.openvm/agg_stark.vk ~/.openvm/root.asm
    ```
    These are cached proving keys. They are **not** automatically invalidated on version bumps.
 
-5. **Check SRS params** in `~/.openvm/params/`:
-   - OpenVM v1.5.0+ requires `kzg_bn254_24.srs` (2 GB)
-   - Earlier versions used `kzg_bn254_23.srs` (1 GB)
-   - If the file is empty/corrupted, replace it (check for `.1` or `.part` suffixes from interrupted downloads)
-
-6. **Clear test output cache** before re-running integration tests:
+4. **Clear test output cache** before re-running integration tests:
    ```bash
    rm -rf .output/{chunk,batch}-tests-*/
    ```
@@ -65,14 +65,7 @@ This project uses **OpenVM** as its ZKVM. Guest executables (`.vmexe`) and host 
 assertion left == right failed (left: 21, right: 1)
 ```
 **Cause**: Stale guest assets (`app.vmexe` or `root_verifier.asm`) from a previous OpenVM version.
-**Fix**: Follow all 6 steps above.
-
-### `UnexpectedEof` in `CacheHalo2ParamsReader::read_params`
-```
-UnexpectedEof: failed to fill whole buffer
-```
-**Cause**: `~/.openvm/params/kzg_bn254_24.srs` is missing, empty, or truncated.
-**Fix**: Ensure a valid 2 GB SRS file exists at that exact path.
+**Fix**: Follow all 4 steps above.
 
 ### Docker build fails with stale CID
 The `build-guest.sh` script may fail if a stale `build-guest.cid` file exists. Use local build (`cargo run -p scroll-zkvm-build-guest`) as fallback.
@@ -101,7 +94,7 @@ The Makefile sets `RUST_MIN_STACK=16777216` (16 MB) and `CARGO_CONFIG_FLAG`. Run
 | `releases/dev/verifier/openVmVk.json` | Program commitments loaded by integration tests |
 | `crates/circuits/*-circuit/openvm.toml` | Guest VM configs (FRI params, PoW bits) |
 | `crates/circuits/*-circuit/commitments.rs` | Hardcoded commitment arrays |
-| `~/.openvm/params/kzg_bn254_24.srs` | Halo2 KZG SRS (2 GB) |
+| `releases/dev/verifier/root_verifier_vk` | STARK aggregation verifying key loaded by the verifier |
 | `~/.openvm/agg_stark.{pk,vk}` | Cached aggregation proving/verifying keys |
 | `.output/` | Integration test outputs (proofs, intermediate files) |
 

@@ -8,7 +8,7 @@ use scroll_zkvm_prover::{
 };
 use scroll_zkvm_types::{
     ProvingTask as UniversalProvingTask,
-    proof::{EvmProof, ProofEnum, StarkProof},
+    proof::{ProofEnum, StarkProof},
     public_inputs::{ForkName, Version},
     types_agg::ProgramCommitment,
     utils::serialize_vk,
@@ -176,7 +176,7 @@ pub trait ProverTester {
 
     /// Load the prover
     #[instrument("Prover::load_prover")]
-    fn load_prover(with_evm: bool) -> eyre::Result<Prover> {
+    fn load_prover() -> eyre::Result<Prover> {
         let (path_app_config, path_app_exe) = Self::load()?;
 
         let path_assets = DIR_TESTRUN
@@ -226,7 +226,7 @@ pub trait ProverTester {
 
 pub trait TaskProver {
     fn name(&self) -> &str;
-    fn prove_task(&mut self, t: &UniversalProvingTask, gen_snark: bool) -> eyre::Result<ProofEnum>;
+    fn prove_task(&mut self, t: &UniversalProvingTask) -> eyre::Result<ProofEnum>;
     fn get_vk(&mut self) -> eyre::Result<Vec<u8>>;
 }
 
@@ -235,16 +235,8 @@ impl TaskProver for Prover {
         self.prover_name.as_str()
     }
 
-    fn prove_task(&mut self, t: &UniversalProvingTask, gen_snark: bool) -> eyre::Result<ProofEnum> {
-        use scroll_zkvm_prover::task::ProvingTask;
-        let stdin = t.build_guest_input();
-        if !gen_snark {
-            // gen stark proof
-            Ok(self.gen_proof_stark(stdin)?.into())
-        } else {
-            let proof: EvmProof = self.gen_proof_snark(stdin)?.into();
-            Ok(proof.into())
-        }
+    fn prove_task(&mut self, t: &UniversalProvingTask) -> eyre::Result<ProofEnum> {
+        Ok(self.gen_proof_universal(t)?)
     }
 
     fn get_vk(&mut self) -> eyre::Result<Vec<u8>> {
@@ -385,7 +377,7 @@ pub fn prove_verify<T: ProverTester>(
                 .map(|p| p.as_stark_proof().expect("must be stark proof")),
         )?;
         // Construct stark proof for the circuit.
-        let proof = prover.prove_task(&task, false)?;
+        let proof = prover.prove_task(&task)?;
         write_json(&path_proof, &proof)?;
         tracing::debug!(name: "cached_proof", ?task_id);
 

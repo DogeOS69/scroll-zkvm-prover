@@ -26,7 +26,7 @@ fn test_execute() -> eyre::Result<()> {
     let u_task = load_local_task("batch-task.json")?;
     let stdin = u_task.build_guest_input();
 
-    let prover = BatchProverTester::load_prover(false)?;
+    let prover = BatchProverTester::load_prover()?;
 
     let _ = prover.execute_and_check(&stdin)?;
     Ok(())
@@ -38,9 +38,9 @@ fn setup_prove_verify_single() -> eyre::Result<()> {
     BatchProverTester::setup(true)?;
     let u_task = load_local_task("batch-task.json")?;
 
-    let mut prover = BatchProverTester::load_prover(false)?;
+    let mut prover = BatchProverTester::load_prover()?;
 
-    let _ = prover.gen_proof_universal(&u_task, false)?;
+    let _ = prover.gen_proof_universal(&u_task)?;
 
     Ok(())
 }
@@ -49,8 +49,8 @@ fn setup_prove_verify_single() -> eyre::Result<()> {
 fn test_e2e_execute() -> eyre::Result<()> {
     BatchProverTester::setup(true)?;
 
-    let prover = BatchProverTester::load_prover(false)?;
-    let mut chunk_prover = ChunkProverTester::load_prover(false)?;
+    let prover = BatchProverTester::load_prover()?;
+    let mut chunk_prover = ChunkProverTester::load_prover()?;
 
     let mut task = BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None);
 
@@ -70,8 +70,8 @@ fn test_e2e_execute() -> eyre::Result<()> {
 fn e2e() -> eyre::Result<()> {
     BatchProverTester::setup(true)?;
 
-    let mut prover = BatchProverTester::load_prover(false)?;
-    let mut chunk_prover = ChunkProverTester::load_prover(false)?;
+    let mut prover = BatchProverTester::load_prover()?;
+    let mut chunk_prover = ChunkProverTester::load_prover()?;
     let mut batch = BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None);
     let _ = batch.get_or_build_proof(&mut prover, &mut chunk_prover)?;
 
@@ -144,7 +144,7 @@ fn test_tsuki_golden_batch_metadata() -> eyre::Result<()> {
 #[test]
 fn batch_guest_refuses_legacy_version() -> eyre::Result<()> {
     BatchProverTester::setup(true)?;
-    let prover = BatchProverTester::load_prover(false)?;
+    let prover = BatchProverTester::load_prover()?;
     let witness = BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None)
         .get_or_build_witness()?;
 

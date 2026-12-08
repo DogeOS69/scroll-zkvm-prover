@@ -5,7 +5,7 @@ SED='s#rev = \"de2d3a0\"#rev = \"3c35e9f\"#'
 
 function update_openvm() {
     cargo update 
-    pkgs="tiny-keccak revm alloy-primitives"
+    pkgs="tiny-keccak alloy-primitives"
     for pkg in $pkgs; do
         cargo clean -p $pkg
         crate=$(cargo metadata --format-version=1 | jq -r '.packages[] | select(.name == "'$pkg'") | select(.manifest_path | contains("git")) | .manifest_path')

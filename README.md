@@ -94,32 +94,53 @@ use scroll_zkvm_types::{
 let path_exe = Path::new("./path/to/app.vmexe");
 let path_app_config = Path::new("./path/to/openvm.toml");
 
-// Optional directory to cache generated proofs on disk.
-let cache_dir = Path::new("./path/to/cache/proofs");
-
 let config = scroll_zkvm_prover::ProverConfig {
-    path_app_exe,
-    path_app_config,
-    dir_cache: Some(cache_dir),
+    path_app_exe: path_exe.into(),
+    path_app_config: path_app_config.into(),
     ..Default::default()
 };
 // Setup prover.
-let prover = Prover::setup(config, false, None)?;
+let mut prover = Prover::setup(config, None)?;
 
 let vk = prover.get_app_vk();
 let task : UniversalProvingTask = /* a universal task, commonly generated and assigned by coordinator */
 
 // Generate a proof.
-let proof = prover.gen_proof_universal(&task, false)?;
+let proof = prover.gen_proof_universal(&task)?;
 
 // Verify proof.
-let verifier = prover.dump_universal_verifier(None::<String>);
-assert!(verifier.verify_proof(proof.as_root_proof().expect("should be root proof"), &vk)?);
+let verifier = scroll_zkvm_verifier::verifier::UniversalVerifier::setup(
+    "./releases/dev/verifier",
+)?;
+verifier.verify_stark_proof(proof.as_stark_proof().expect("STARK proof"), &vk)?;
 ```
 
-### SNARK/EVM proofs
+### Migrating to the STARK-only API
 
-SNARK/EVM proofs are not supported in this fork. `gen_proof_universal(&task, true)` returns an error, and the EVM verifier simulation in `scroll-zkvm-verifier` (`evm.rs`) is not used by DogeOS and must not be relied on. DogeOS proves and verifies STARK proofs only.
+DogeOS proves and verifies chunk and batch STARK proofs only. Ethereum SNARK/EVM
+proving, verification, proof types, and Solidity tooling have been removed.
+When updating a downstream dependency to this revision:
+
+- Replace `gen_proof_universal(&task, false)` with `gen_proof_universal(&task)`;
+  the `with_snark` argument and the `get_evm_vk`/`gen_proof_snark` methods are gone.
+- Drop `ProofEnum::Evm` match branches, `EvmProof`/`OpenVmEvmProof` imports and
+  construction, EVM conversions/accessors, and tests that construct those removed
+  types. Former EVM JSON (`proof` and `instances`) now fails deserialization;
+  rejection tests should deserialize that JSON and assert an error instead.
+- `UniversalVerifier` now has only the aggregation verifying key; its EVM field
+  and `verify_evm_proof` method are gone. Setup loads `root_verifier_vk`, with the
+  existing lazy key-generation fallback if it cannot be read. No `verifier.bin`
+  is required.
+
+`ProofEnum::Stark` keeps its untagged JSON, base64 fields, public values, and
+optional/defaulted statistics. The `as_stark_proof` and `into_stark_proof`
+accessors still return `Option`.
+
+Guest builds continue producing app assets, commitments, `root_verifier.asm`,
+`root_verifier_vk`, and `openVmVk.json`. They no longer generate or download
+Solidity/bytecode, use `RECOMPUTE_MODE`, or require solc, Foundry, or Halo2 SRS
+parameters. `--mode auto` keeps existing root assembly and aggregation VK files;
+`--mode force` regenerates them. App assets are always rebuilt.
 
 ### Form a universal task for a chunk from block witnesses
 

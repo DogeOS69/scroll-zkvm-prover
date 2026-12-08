@@ -57,7 +57,6 @@ openvm-native-transpiler = { git = "https://github.com/openvm-org/openvm.git", t
 openvm-rv32im-transpiler = { git = "https://github.com/openvm-org/openvm.git", tag = "v1.7.0", default-features = false }
 openvm-sdk = { git = "https://github.com/openvm-org/openvm.git", tag = "v1.7.0", default-features = false, features = [
   "parallel",
-  "evm-prove",
   "tco",
   "unprotected"
 ] }
@@ -109,17 +108,11 @@ metrics = "0.23.0"
 metrics-util = "0.17"
 metrics-tracing-context = "0.16.0"
 rayon = "1.10"
-revm = "=36.0.0"
 serde = { version = "1", default-features = false, features = ["derive"] }
 rstest = "0.26"
 serde_json = { version = "1.0" }
 serde_with = "3.11.0"
 base64 = "0.22"
-snark-verifier-sdk = { version = "=0.2.1", default-features = false, features = [
-  "loader_halo2",
-  "halo2-axiom",
-  "display",
-] }
 tiny-keccak = "2.0"
 thiserror = "2"
 tracing = "0.1"
