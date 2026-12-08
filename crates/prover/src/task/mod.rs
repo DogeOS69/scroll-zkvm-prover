@@ -1,5 +1,5 @@
-use openvm_native_recursion::hints::Hintable;
 use openvm_sdk::StdIn;
+use scroll_zkvm_types::proof::StarkProof;
 use scroll_zkvm_types::{public_inputs::ForkName, task::ProvingTask as UniversalProvingTask};
 
 /// Every proving task must have an identifier. The identifier will be appended to a prefix while
@@ -11,6 +11,12 @@ pub trait ProvingTask: serde::de::DeserializeOwned {
 
     fn build_guest_input_inner(&self, stdin: &mut StdIn);
 
+    /// Child proofs for deferred STARK verification in the parent VM.
+    fn aggregated_proofs(&self) -> &[StarkProof] {
+        &[]
+    }
+
+    /// Build the witness portion of stdin. Use Prover::prepare_task_input for batch execution.
     fn build_guest_input(&self) -> StdIn {
         let mut stdin = StdIn::default();
         self.build_guest_input_inner(&mut stdin);
@@ -29,13 +35,10 @@ impl ProvingTask for UniversalProvingTask {
         for witness in &self.serialized_witness {
             stdin.write_bytes(witness);
         }
+    }
 
-        for proof in &self.aggregated_proofs {
-            let streams = proof.proofs[0].write();
-            for s in &streams {
-                stdin.write_field(s);
-            }
-        }
+    fn aggregated_proofs(&self) -> &[StarkProof] {
+        &self.aggregated_proofs
     }
 
     fn fork_name(&self) -> ForkName {

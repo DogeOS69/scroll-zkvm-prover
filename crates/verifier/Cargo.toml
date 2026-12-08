@@ -6,6 +6,8 @@ repository.workspace = true
 version.workspace = true
 
 [dependencies]
+openvm-stark-backend.workspace = true
+openvm-verify-stark-host.workspace = true
 scroll-zkvm-types.workspace = true
 openvm-sdk.workspace = true
 openvm-continuations.workspace = true

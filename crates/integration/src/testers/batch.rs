@@ -9,7 +9,7 @@ use scroll_zkvm_types::{
 };
 
 use crate::{
-    PROGRAM_COMMITMENTS, PartialProvingTask, ProverTester, TaskProver, prove_verify,
+    PROGRAM_COMMITMENTS, PartialProvingTask, ProverTester, TaskProver, load_stark_vk, prove_verify,
     testers::chunk::{ChunkTaskGenerator, preset_chunk_multiple},
     utils::build_batch_witnesses,
 };
@@ -42,6 +42,14 @@ impl ProverTester for BatchProverTester {
     const PATH_PROJECT_ROOT: &str = "crates/circuits/batch-circuit";
 
     const DIR_ASSETS: &str = "batch";
+
+    fn initialize_prover(
+        config: scroll_zkvm_prover::ProverConfig,
+    ) -> eyre::Result<scroll_zkvm_prover::Prover> {
+        let mut prover = scroll_zkvm_prover::Prover::setup(config, Some(Self::NAME))?;
+        prover.enable_deferral(load_stark_vk("chunk")?)?;
+        Ok(prover)
+    }
 }
 
 #[derive(Clone)]

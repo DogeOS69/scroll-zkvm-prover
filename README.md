@@ -6,10 +6,10 @@
 
 This repository contains the following member crates:
 
-- [scroll-zkvm-types](./crates/circuits/types): Primitive and Common types used in project and being exported. It is an aggregation of a series of crates:
-  + [scroll-zkvm-types-base](./crates/circuits/types/base): Common types which is used project-wide and expected to be recognized beyond project
-  + [scroll-zkvm-types-base](./crates/circuits/types/chunk): Like the base crate, but in the project, these types are only related to chunk circuit
-  + [scroll-zkvm-types-base](./crates/circuits/types/batch): Like the base crate, but in the project, these types are only related to batch circuit
+- [scroll-zkvm-types](./crates/types): Primitive and Common types used in project and being exported. It is an aggregation of a series of crates:
+  + [scroll-zkvm-types-base](./crates/types/base): Common types which is used project-wide and expected to be recognized beyond project
+  + [scroll-zkvm-types-chunk](./crates/types/chunk): Like the base crate, but in the project, these types are only related to chunk circuit
+  + [scroll-zkvm-types-batch](./crates/types/batch): Like the base crate, but in the project, these types are only related to batch circuit
 - [scroll-zkvm-chunk-circuit](./crates/circuits/chunk-circuit): Circuit for verification of a Scroll [chunk](TODO:doc)
 - [scroll-zkvm-batch-circuit](./crates/circuits/batch-circuit): Circuit for verification of a Scroll [batch](TODO:doc)
 - [scroll-zkvm-prover](./crates/prover): Implementation for a Scroll Prover
@@ -18,7 +18,7 @@ This repository contains the following member crates:
 
 ## Overview
 
-The Scroll zkVM Circuits are [openvm](https://book.openvm.dev/) based Guest Programs.
+The chunk and batch guests accept TsukiV2 and use [OpenVM v2.0.2](https://github.com/openvm-org/openvm/tree/v2.0.2) with STARK backend v2.0.1.
 
 The [prover](./crates/prover) crate offers a minimalistic API for setting up, generating and verifying proofs for Scroll's zk-rollup.
 
@@ -36,7 +36,10 @@ In case you have made any changes to the guest programs, it is important to buil
 $ make build-guest
 ```
 
-Upon building the guest programs, the child commitments in [batch-circuit](./crates/circuits/batch-circuit/src/child_commitments/mod.rs) will be overwritten by `build-guest`.
+The build compiles chunk first, writes its commitments, and uses its STARK verification key
+to configure batch deferral before compiling batch. It packages each circuit's `app.elf`,
+`app.vmexe` and `openvm.toml`, plus `openVmVk.json`, `chunk_stark.vk` and `batch_stark.vk`
+under `releases/dev/verifier/`. Use assets from the same build together.
 
 ### End-to-end tests for chunk-prover
 
@@ -61,6 +64,9 @@ All apps of circuits are uploaded into aws s3 storage, and can be download via f
 + Current the url for s3 storage is `https://circuit-release.s3.us-west-2.amazonaws.com`
 + The fork name can be read via [release-fork](./release-fork) file
 + The circuit app has to be accessed by specifying its proof type (chunk/batch) and the vk of the circuit.
++ The trusted verifier keys are under `scroll-zkvm/releases/<release version>/verifier/`.
+  Download the matching version with `bash download-release.sh <release version>`.
+  Set `GUEST_VERSION` to the release version to use it in integration tests.
 
 ## Usage of Prover API
 
@@ -70,118 +76,46 @@ Add the following dependency in your `Cargo.toml`:
 
 ```toml
 [dependencies]
-scroll-zkvm-prover = { git = "https://github.com/scroll-tech/zkvm-prover", branch = "master" }
+scroll-zkvm-prover = { git = "https://github.com/DogeOS69/scroll-zkvm-prover", branch = "dogeos/main" }
 ```
 
-### To prove a universal task with STARK proofs
-
-Prover capable of generating STARK proofs for a Scroll [universal task](TODO:doc):
+### Prove and verify a chunk or batch
 
 ```rust
 use std::path::Path;
 
-use scroll_zkvm_prover::{
-    Prover,
-    task::ProvingTask,
-};
-use scroll_zkvm_types::{
-    public_inputs::ForkName,
-    chunk::ChunkWitness,
-    task::ProvingTask as UniversalProvingTask,
-};
+use openvm_sdk::fs::read_object_from_file;
+use scroll_zkvm_prover::{Prover, ProverConfig};
+use scroll_zkvm_types::{task::ProvingTask, zkvm::VmStarkVerifyingKey};
+use scroll_zkvm_verifier::verifier::UniversalVerifier;
 
-// Paths to the application exe and application config.
-let path_exe = Path::new("./path/to/app.vmexe");
-let path_app_config = Path::new("./path/to/openvm.toml");
-
-let config = scroll_zkvm_prover::ProverConfig {
-    path_app_exe: path_exe.into(),
-    path_app_config: path_app_config.into(),
-    ..Default::default()
-};
-// Setup prover.
-let mut prover = Prover::setup(config, None)?;
-
-let vk = prover.get_app_vk();
-let task : UniversalProvingTask = /* a universal task, commonly generated and assigned by coordinator */
-
-// Generate a proof.
-let proof = prover.gen_proof_universal(&task)?;
-
-// Verify proof.
-let verifier = scroll_zkvm_verifier::verifier::UniversalVerifier::setup(
-    "./releases/dev/verifier",
-)?;
-verifier.verify_stark_proof(proof.as_stark_proof().expect("STARK proof"), &vk)?;
+fn prove(
+    release: &Path,
+    program: &str, // "chunk" or "batch"
+    task: &ProvingTask,
+) -> eyre::Result<()> {
+    let mut prover = Prover::setup(
+        ProverConfig {
+            path_app_exe: release.join(program).join("app.vmexe"),
+            path_app_config: release.join(program).join("openvm.toml"),
+            ..Default::default()
+        },
+        Some(program),
+    )?;
+    let verifier_dir = release.join("verifier");
+    if program == "batch" {
+        let chunk_vk: VmStarkVerifyingKey =
+            read_object_from_file(verifier_dir.join("chunk_stark.vk"))?;
+        prover.enable_deferral(chunk_vk)?;
+    }
+    let proof = prover.gen_proof_universal(task)?;
+    let verifier = UniversalVerifier::setup(verifier_dir)?;
+    verifier.verify_stark_proof(proof.as_stark_proof().unwrap(), &prover.get_app_vk())?;
+    Ok(())
+}
 ```
 
-### Migrating to the STARK-only API
-
-DogeOS proves and verifies chunk and batch STARK proofs only. Ethereum SNARK/EVM
-proving, verification, proof types, and Solidity tooling have been removed.
-When updating a downstream dependency to this revision:
-
-- Replace `gen_proof_universal(&task, false)` with `gen_proof_universal(&task)`;
-  the `with_snark` argument and the `get_evm_vk`/`gen_proof_snark` methods are gone.
-- Drop `ProofEnum::Evm` match branches, `EvmProof`/`OpenVmEvmProof` imports and
-  construction, EVM conversions/accessors, and tests that construct those removed
-  types. Former EVM JSON (`proof` and `instances`) now fails deserialization;
-  rejection tests should deserialize that JSON and assert an error instead.
-- `UniversalVerifier` now has only the aggregation verifying key; its EVM field
-  and `verify_evm_proof` method are gone. Setup loads `root_verifier_vk`, with the
-  existing lazy key-generation fallback if it cannot be read. No `verifier.bin`
-  is required.
-
-`ProofEnum::Stark` keeps its untagged JSON, base64 fields, public values, and
-optional/defaulted statistics. The `as_stark_proof` and `into_stark_proof`
-accessors still return `Option`.
-
-Guest builds continue producing app assets, commitments, `root_verifier.asm`,
-`root_verifier_vk`, and `openVmVk.json`. They no longer generate or download
-Solidity/bytecode, use `RECOMPUTE_MODE`, or require solc, Foundry, or Halo2 SRS
-parameters. `--mode auto` keeps existing root assembly and aggregation VK files;
-`--mode force` regenerates them. App assets are always rebuilt.
-
-### Form a universal task for a chunk from block witnesses
-
-A universal task for proving a chunk can be easily generated from block witnesses:
-
-```rust
-use std::path::Path;
-
-use scroll_zkvm_prover::{
-    Prover,
-    task::ProvingTask,
-};
-use scroll_zkvm_types::{
-    public_inputs::ForkName,
-    chunk::ChunkWitness,
-    task::ProvingTask as UniversalProvingTask,
-};
-
-let prover = /* init a prover and load the chunk circuit */
-let vk = prover.get_app_vk();
-
-// Proving task of a chunk with 3 blocks.
-let block_witnesses = vec![
-    sbv::primitives::types::BlockWitness { /* */ },
-    sbv::primitives::types::BlockWitness { /* */ },
-    sbv::primitives::types::BlockWitness { /* */ },
-];
-let wit = ChunkWitness::new(
-    &block_witnesses,
-    template_wit.prev_msg_queue_hash,
-    template_wit.fork_name,
-);
-
-let task = UniversalProvingTask{
-    serialized_witness: vec![wit.rkyv_serialize(None)],
-    aggregated_proofs: Vec::new(),
-    fork_name: "feynman".to_string(),
-    vk: vk.clone(),
-    identifier: Default::default(),
-};
-
-```
-
-
+A chunk task carries a bincode witness and an empty `aggregated_proofs` list. A batch task
+carries its bincode witness and one verified OpenVM 2 STARK per chunk, in witness order.
+See [the OpenVM 2 migration guide](docs/openvm-v2-migration.md) for asset rollout, external
+aggregation keys and changes to the proof format.

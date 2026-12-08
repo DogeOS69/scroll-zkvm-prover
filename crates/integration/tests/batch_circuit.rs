@@ -5,7 +5,7 @@ mod common;
 
 use alloy_primitives::b256;
 use scroll_zkvm_integration::{
-    ProverTester,
+    ProverTester, load_stark_vk,
     testers::{
         batch::{BatchProverTester, BatchTaskGenerator},
         chunk::{
@@ -16,17 +16,18 @@ use scroll_zkvm_integration::{
     },
     utils::{build_batch_witnesses, metadata_from_batch_witnesses},
 };
-use scroll_zkvm_prover::task::ProvingTask;
+use scroll_zkvm_prover::Error;
 use scroll_zkvm_types::public_inputs::{MultiVersionPublicInputs, Version};
+use scroll_zkvm_types::{utils::serialize_vk, zkvm::program_commitment};
+use scroll_zkvm_verifier::verifier::UniversalVerifier;
 
 #[ignore = "need local stuff"]
 #[test]
 fn test_execute() -> eyre::Result<()> {
     BatchProverTester::setup(true)?;
     let u_task = load_local_task("batch-task.json")?;
-    let stdin = u_task.build_guest_input();
-
     let prover = BatchProverTester::load_prover()?;
+    let (stdin, _) = prover.prepare_task_input(&u_task)?;
 
     let _ = prover.execute_and_check(&stdin)?;
     Ok(())
@@ -57,10 +58,11 @@ fn test_e2e_execute() -> eyre::Result<()> {
     let wit = task.get_or_build_witness()?;
     let agg_proofs = task.get_or_build_child_proofs(&mut chunk_prover)?;
 
-    let stdin = BatchProverTester::build_guest_input(
+    let task = BatchProverTester::build_universal_task(
         &wit,
         agg_proofs.iter().map(|p| p.as_stark_proof().unwrap()),
     )?;
+    let (stdin, _) = prover.prepare_task_input(&task)?;
     let _ = prover.execute_and_check_with_full_result(&stdin)?;
 
     Ok(())
@@ -73,8 +75,75 @@ fn e2e() -> eyre::Result<()> {
     let mut prover = BatchProverTester::load_prover()?;
     let mut chunk_prover = ChunkProverTester::load_prover()?;
     let mut batch = BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None);
-    let _ = batch.get_or_build_proof(&mut prover, &mut chunk_prover)?;
+    let witness = batch.get_or_build_witness()?;
+    let child_proofs = batch.get_or_build_child_proofs(&mut chunk_prover)?;
+    let task = BatchProverTester::build_universal_task(
+        &witness,
+        child_proofs.iter().map(|p| p.as_stark_proof().unwrap()),
+    )?;
 
+    let child_key = load_stark_vk("chunk")?;
+    let program = program_commitment(&child_key.baseline);
+    let proof = &task.aggregated_proofs[0];
+    UniversalVerifier::verify_stark_proof_with_vk(
+        &child_key,
+        proof,
+        &serialize_vk::serialize(&program),
+    )?;
+
+    // Matching just one of the two digests is insufficient.
+    for field in [0, 32] {
+        let mut wrong_vk = serialize_vk::serialize(&program);
+        wrong_vk[field] ^= 1;
+        let error = UniversalVerifier::verify_stark_proof_with_vk(&child_key, proof, &wrong_vk)
+            .expect_err("a substituted program commitment must be refused");
+        assert!(
+            error
+                .to_string()
+                .contains("STARK executable or VM commitment")
+        );
+    }
+
+    let mut tampered = task.clone();
+    let first_value = &mut tampered.aggregated_proofs[0].public_values[0];
+    *first_value = openvm_sdk::F::new(u32::from(*first_value == openvm_sdk::F::new(0)));
+    assert!(matches!(
+        prover.prepare_task_input(&tampered),
+        Err(Error::VerifyProof(ref message)) if message.contains("public values mismatch")
+    ));
+
+    let mut missing = task.clone();
+    missing.aggregated_proofs.clear();
+    assert!(matches!(
+        prover.gen_proof_universal(&missing),
+        Err(Error::GenProof(ref message)) if message.contains("at least one chunk proof")
+    ));
+
+    prover.trusted_stark_vk()?;
+    prover.reset();
+    let result = metadata_from_batch_witnesses(&witness)?;
+    let batch_key = load_stark_vk("batch")?;
+    // Prove twice with the same Prover and no reset or proof-cache shortcut.
+    // The second proof must open the initial deferral tree, not the first final state.
+    for attempt in 1..=2 {
+        tracing::info!(attempt, "proving batch with the same Prover");
+        let batch_proof = prover.gen_proof_universal(&task)?;
+        assert_eq!(
+            batch_proof.public_values(),
+            result
+                .pi_hash_by_version(Version::tsuki_v2())
+                .as_slice()
+                .iter()
+                .copied()
+                .map(u32::from)
+                .collect::<Vec<_>>(),
+        );
+        UniversalVerifier::verify_stark_proof_with_vk(
+            &batch_key,
+            batch_proof.as_stark_proof().unwrap(),
+            &prover.get_app_vk(),
+        )?;
+    }
     Ok(())
 }
 
@@ -152,7 +221,7 @@ fn batch_guest_refuses_legacy_version() -> eyre::Result<()> {
         let mut legacy = witness.clone();
         legacy.version = version.as_version_byte();
         legacy.fork_name = version.fork;
-        let stdin = BatchProverTester::build_guest_input(&legacy, std::iter::empty())?;
+        let stdin = BatchProverTester::build_guest_input(&legacy)?;
 
         let (result, output) = common::execute_capturing_output(&prover, &stdin);
         assert!(result.is_err(), "{:?} must be refused", version.fork);
@@ -163,7 +232,8 @@ fn batch_guest_refuses_legacy_version() -> eyre::Result<()> {
         );
     }
 
-    let stdin = BatchProverTester::build_guest_input(&witness, std::iter::empty())?;
+    let mut stdin = BatchProverTester::build_guest_input(&witness)?;
+    stdin.write(&Vec::<[u8; 32]>::new());
     let (result, output) = common::execute_capturing_output(&prover, &stdin);
     assert!(
         result.is_err(),

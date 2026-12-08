@@ -1,5 +1,3 @@
-use openvm_native_recursion::hints::Hintable;
-use openvm_stark_sdk::openvm_stark_backend::p3_field::PrimeField32;
 use serde::{Deserialize, Serialize};
 
 /// Input structure for OpenVM input json
@@ -17,7 +15,12 @@ pub struct OpenVMInput {
 }
 
 impl super::ProvingTask {
-    pub fn build_openvm_input(&self) -> OpenVMInput {
+    /// Export witness-only input for the OpenVM CLI. Batch tasks require the prover's deferral API.
+    pub fn build_openvm_input(&self) -> eyre::Result<OpenVMInput> {
+        eyre::ensure!(
+            self.aggregated_proofs.is_empty(),
+            "batch input requires deferred STARK verification"
+        );
         let mut input = Vec::new();
 
         // Encode witness entries (0x01 | bytes)
@@ -28,21 +31,6 @@ impl super::ProvingTask {
             input.push(format!("0x{}", hex::encode(&buf)));
         }
 
-        // Encode proof fields (0x02 | u32_le_bytes...)
-        for field in self
-            .aggregated_proofs
-            .iter()
-            .flat_map(|proof| proof.proofs[0].write())
-        {
-            let mut buf = Vec::with_capacity(1 + 4 * field.len());
-            buf.push(0x02);
-            for f in field {
-                let v: u32 = f.as_canonical_u32();
-                buf.extend_from_slice(&v.to_le_bytes());
-            }
-            input.push(format!("0x{}", hex::encode(&buf)));
-        }
-
-        OpenVMInput { input }
+        Ok(OpenVMInput { input })
     }
 }

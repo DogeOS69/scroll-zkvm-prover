@@ -1,47 +1,30 @@
-#!/usr/bin/env bash
-set -ex
+#!/bin/sh
+set -eu
 
-mkdir -p releases
-#rm -rf releases/*
+: "${OPENVM_RUST_TOOLCHAIN:=nightly-2026-03-17}"
 
-# build docker image
+revision=$(git rev-parse --verify HEAD 2>/dev/null || true)
 docker build --platform linux/amd64 \
   --build-arg OPENVM_RUST_TOOLCHAIN="${OPENVM_RUST_TOOLCHAIN}" \
+  --build-arg SCROLL_ZKVM_GIT_REVISION="$revision" \
   -t build-guest:local .
 
-# cleanup function
-cleanup() {
+container_id=$(docker create --platform linux/amd64 build-guest:local make build-guest-local)
+trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+docker start -a "$container_id" || true
+exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$container_id")
+if [ "$exit_code" -ne 0 ]; then
+  echo "Guest build container exited with status $exit_code" >&2
+  exit "$exit_code"
+fi
+# A failed start can leave the container in the created state with exit code 0.
+[ "$(docker inspect --format '{{.State.Status}}' "$container_id")" = exited ]
 
-  if [ -f ./build-guest.cid ]; then
-    docker rm -f $(cat ./build-guest.cid) 2>/dev/null || true
-  fi
-  rm -f ./build-guest.cid
-
-}
-
-# set trap to cleanup on exit
-trap cleanup EXIT
-
-# run docker image
-docker run --cidfile ./build-guest.cid --platform linux/amd64 \
-  -e OPENVM_RUST_TOOLCHAIN="${OPENVM_RUST_TOOLCHAIN}" \
-  build-guest:local make build-guest-local
-container_id=$(cat ./build-guest.cid)
-
-# copy vm commitments from container to local
-for f in chunk-circuit/chunk_vm_commit.rs \
-  batch-circuit/batch_vm_commit.rs; do
-  docker cp ${container_id}:/app/crates/circuits/${f} crates/circuits/${f}
+mkdir -p releases/dev
+for project in chunk batch; do
+  for digest in exe vm; do
+    file="${project}-circuit/${project}_${digest}_commit.rs"
+    docker cp "${container_id}:/app/crates/circuits/${file}" "crates/circuits/${file}"
+  done
 done
-
-# copy root verifier
-docker cp ${container_id}:/app/crates/build-guest/root_verifier.asm crates/build-guest/root_verifier.asm
-
-# copy exe commitments from container to local
-for f in chunk-circuit/chunk_exe_commit.rs \
-  batch-circuit/batch_exe_commit.rs; do
-  docker cp ${container_id}:/app/crates/circuits/${f} crates/circuits/${f}
-done
-
-# copy release files from container to local
-docker cp ${container_id}:/app/releases/dev/. releases/dev/
+docker cp "${container_id}:/app/releases/dev/." releases/dev/

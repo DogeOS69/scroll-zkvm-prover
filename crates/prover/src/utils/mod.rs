@@ -10,18 +10,18 @@ use crate::Error;
 
 pub mod vm;
 
-pub const GIT_VERSION: &str = git_version!(args = ["--abbrev=7", "--always"]);
+/// Host source revision, supplied explicitly when building outside a Git checkout.
+pub const GIT_VERSION: &str = match option_env!("SCROLL_ZKVM_GIT_REVISION") {
+    Some(revision) if !revision.is_empty() => revision,
+    _ => git_version!(args = ["--abbrev=7", "--always"], fallback = "unknown"),
+};
 
 /// Shortened git commit ref from [`scroll_zkvm_prover`].
 pub fn short_git_version() -> String {
-    let commit_version = GIT_VERSION.split('-').next_back().unwrap();
-
-    // Check if use commit object as fallback.
-    if commit_version.len() < 8 {
-        commit_version.to_string()
-    } else {
-        commit_version[1..8].to_string()
-    }
+    let description = GIT_VERSION.rsplit('-').next().unwrap();
+    // git describe prefixes the abbreviated commit with 'g' when a tag precedes it.
+    let commit = description.strip_prefix('g').unwrap_or(description);
+    commit.get(..7).unwrap_or(commit).to_owned()
 }
 
 /// Wrapper to read JSON file.

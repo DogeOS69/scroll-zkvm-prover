@@ -8,6 +8,7 @@ repository.workspace = true
 version.workspace = true
 
 [dependencies]
+openvm-verify-stark-guest.workspace = true
 scroll-zkvm-types-base.workspace = true
 alloy-primitives.workspace = true
 openvm = { workspace = true, features = ["std"] }

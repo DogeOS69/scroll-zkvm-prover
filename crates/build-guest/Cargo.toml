@@ -4,10 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+scroll-zkvm-prover.workspace = true
+openvm-stark-sdk.workspace = true
+openvm-verify-stark-host.workspace = true
 scroll-zkvm-types.workspace = true
 
-openvm-instructions.workspace = true
-openvm-native-compiler.workspace = true
 openvm-sdk.workspace = true
 openvm-build = { workspace = true, default-features = false }
 eyre.workspace = true

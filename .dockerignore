@@ -11,7 +11,7 @@ Dockerfile.backup
 
 docs
 
-#releases
+releases
 
 *.yml
 
@@ -22,4 +22,5 @@ docs
 
 openvm-clippy
 
-target
+**/target
+.git
