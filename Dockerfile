@@ -8,10 +8,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 ARG OPENVM_RUST_TOOLCHAIN=nightly-2026-03-17
-ENV OPENVM_RUST_TOOLCHAIN=${OPENVM_RUST_TOOLCHAIN}
+ENV OPENVM_RUST_TOOLCHAIN=${OPENVM_RUST_TOOLCHAIN} \
+    CARGO_NET_GIT_FETCH_WITH_CLI=true \
+    OPENVM_BUILD_LOCKED=1
 
 RUN rustup toolchain install "${OPENVM_RUST_TOOLCHAIN}" --profile minimal \
     --component clippy --component llvm-tools \
-    --component rustc-dev --component rustfmt
+    --component rustc-dev --component rustfmt --component rust-src
 
 COPY . .

@@ -16,6 +16,8 @@ on:
       - crates/circuits/chunk-circuit/**/*
       - crates/circuits/batch-circuit/**/*
       - crates/build-guest/**/*
+      - crates/prover/**/*
+      - crates/verifier/**/*
   push:
     branches:
       - master
@@ -34,6 +36,8 @@ on:
       - crates/circuits/chunk-circuit/**/*
       - crates/circuits/batch-circuit/**/*
       - crates/build-guest/**/*
+      - crates/prover/**/*
+      - crates/verifier/**/*
   workflow_dispatch:
 
 concurrency:
@@ -43,7 +47,7 @@ concurrency:
 jobs:
   docker-build-guest:
     name: Docker containerized build of guest programs
-    if: github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -51,11 +55,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build guest and check diff
-        run: |
-          make build-guest     
-          git diff
-          git diff --quiet && echo "no diff" || (echo "diff"; exit 1)
+      - name: Build guest assets
+        run: make build-guest
+
+      - name: Check generated commitments
+        run: git diff --exit-code
 
       - name: Record guest build provenance
         if: always()

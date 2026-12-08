@@ -1,174 +1,148 @@
-use crate::utils::as_base64;
-use openvm_sdk::SC;
-use openvm_sdk::codec::Decode;
-use openvm_stark_sdk::{
-    openvm_stark_backend::{p3_field::PrimeField32, proof::Proof},
-    p3_baby_bear::BabyBear,
+use crate::utils::{as_base64, vec_as_base64};
+use openvm_sdk::F;
+use openvm_stark_sdk::openvm_stark_backend::{
+    codec::{Decode, Encode},
+    p3_field::PrimeField32,
 };
+use openvm_verify_stark_host::VmStarkProof;
 use serde::{Deserialize, Serialize};
-use std::io;
-use std::io::Cursor;
+use std::io::{self, Cursor};
 
-/// Stat for the insight of stark proofing
+pub use openvm_sdk::types::VersionedVmStarkProof as OpenVmVersionedVmStarkProof;
+
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct StarkProofStat {
-    /// total cycles
     pub total_cycles: u64,
-    /// exec time
     pub execution_time_mills: u64,
-    /// proving time
     pub proving_time_mills: u64,
 }
 
-/// Root STARK proof with the legacy base64 serialization.
 #[derive(Clone, Serialize, Deserialize)]
+enum StarkProofVersion {
+    #[serde(rename = "openvm-2.0")]
+    OpenVm2,
+}
+
+/// An OpenVM 2 STARK proof with Merkle openings for its public values and deferrals.
+/// The verifier takes its baseline from trusted assets.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StarkProof {
-    /// The proofs. The length is always 1
-    /// Vec is used for old data compatibility.
+    version: StarkProofVersion,
+    #[serde(with = "vec_as_base64")]
+    proof: Vec<u8>,
+    /// Public values for callers that build witnesses. Verification checks these
+    /// against the values authenticated by the proof.
     #[serde(with = "as_base64")]
-    pub proofs: Vec<Proof<SC>>,
-    /// The public values for the proof.
-    #[serde(with = "as_base64")]
-    pub public_values: Vec<BabyBear>,
-    //pub exe_commitment: [u32; 8],
-    //pub vm_commitment: [u32; 8],
+    pub public_values: Vec<F>,
     #[serde(default)]
     pub stat: StarkProofStat,
 }
 
-/// Helper proof type to be compatible with the old encoding dispatched from coordinator
-#[derive(Clone, Serialize, Deserialize)]
-pub struct VmInternalStarkProof {
-    pub proofs: Vec<Proof<SC>>,
-    pub public_values: Vec<BabyBear>,
-}
+impl StarkProof {
+    pub fn from_vm_proof(proof: &VmStarkProof, stat: StarkProofStat) -> io::Result<Self> {
+        Ok(Self {
+            version: StarkProofVersion::OpenVm2,
+            proof: proof.encode_to_vec()?,
+            public_values: proof.user_pvs_proof.public_values.clone(),
+            stat,
+        })
+    }
 
-pub use openvm_sdk::types::VersionedVmStarkProof as OpenVmVersionedVmStarkProof;
+    /// Decode the proof and check the public values carried in the envelope.
+    /// Cryptographic verification still requires a trusted verifying key.
+    pub fn decode(&self) -> io::Result<VmStarkProof> {
+        let mut reader = Cursor::new(&self.proof);
+        let proof = VmStarkProof::decode(&mut reader)?;
+        if reader.position() != self.proof.len() as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trailing STARK proof data",
+            ));
+        }
+        if proof.user_pvs_proof.public_values != self.public_values {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "STARK public values mismatch",
+            ));
+        }
+        Ok(proof)
+    }
+}
 
 impl TryFrom<OpenVmVersionedVmStarkProof> for StarkProof {
     type Error = io::Error;
 
     fn try_from(proof: OpenVmVersionedVmStarkProof) -> io::Result<Self> {
-        let inner_proof = Proof::<SC>::decode_from_bytes(&proof.proof)?;
-        let mut pv_reader = Cursor::new(proof.user_public_values);
-        // decode_vec is not pub so we have to use the detail inside it ...
-        let len = usize::decode(&mut pv_reader)?;
-        let mut public_values = Vec::with_capacity(len);
-
-        for _ in 0..len {
-            public_values.push(BabyBear::decode(&mut pv_reader)?);
+        if proof.version != "v2.0" {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected OpenVM v2.0 proof",
+            ));
         }
-
-        Ok(Self {
-            proofs: vec![inner_proof],
-            public_values,
-            stat: Default::default(),
-        })
+        Self::from_vm_proof(&proof.try_into()?, StarkProofStat::default())
     }
 }
 
-/// STARK proofs used by the chunk and batch proving layers.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ProofEnum {
-    /// Represents a STARK proof used for intermediary layers, i.e. chunk and batch.
     Stark(StarkProof),
 }
 
 impl From<StarkProof> for ProofEnum {
-    fn from(value: StarkProof) -> Self {
-        Self::Stark(value)
+    fn from(proof: StarkProof) -> Self {
+        Self::Stark(proof)
     }
 }
 
 impl ProofEnum {
-    /// Get the stark proof as reference.
     pub fn as_stark_proof(&self) -> Option<&StarkProof> {
-        match self {
-            Self::Stark(proof) => Some(proof),
-        }
+        let Self::Stark(proof) = self;
+        Some(proof)
     }
 
-    /// Consumes the proof enum and returns the contained root proof.
     pub fn into_stark_proof(self) -> Option<StarkProof> {
-        match self {
-            Self::Stark(proof) => Some(proof),
-        }
+        let Self::Stark(proof) = self;
+        Some(proof)
     }
 
-    /// Derive public inputs from the proof.
     pub fn public_values(&self) -> Vec<u32> {
-        match self {
-            Self::Stark(stark_proof) => stark_proof
-                .public_values
-                .iter()
-                .map(|x| x.as_canonical_u32())
-                .collect::<Vec<u32>>(),
-        }
+        let Self::Stark(proof) = self;
+        proof
+            .public_values
+            .iter()
+            .map(|x| x.as_canonical_u32())
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{Engine, prelude::BASE64_STANDARD};
     use serde_json::json;
 
-    // Empty proof lists are used only to test the wire format; these are not valid proofs.
-    const LEGACY_STARK_JSON: &str = r#"{"proofs":"AAAAAAAAAAA=","public_values":"BAAAAAAAAAAAAAAA/v//D+H9/3cDAABo","stat":{"total_cycles":123,"execution_time_mills":4,"proving_time_mills":5}}"#;
-
     #[test]
-    fn stark_json_roundtrip_and_public_values() {
-        let public_values = [0, 1, 255, 2_013_265_920];
-        let stark = StarkProof {
-            proofs: Vec::new(),
-            public_values: public_values.into_iter().map(BabyBear::new).collect(),
-            stat: StarkProofStat {
-                total_cycles: 123,
-                execution_time_mills: 4,
-                proving_time_mills: 5,
-            },
-        };
-        let proof = ProofEnum::from(stark);
-        // Pin the existing untagged JSON and base64/bincode field encodings.
-        assert_eq!(serde_json::to_string(&proof).unwrap(), LEGACY_STARK_JSON);
-
-        let decoded: ProofEnum = serde_json::from_str(LEGACY_STARK_JSON).unwrap();
-        assert_eq!(decoded.public_values(), public_values);
-        let borrowed = decoded.as_stark_proof().unwrap();
-        assert!(borrowed.proofs.is_empty());
-        assert_eq!(borrowed.stat.total_cycles, 123);
-        assert_eq!(borrowed.stat.execution_time_mills, 4);
-        assert_eq!(borrowed.stat.proving_time_mills, 5);
-        let owned = decoded.into_stark_proof().unwrap();
-        assert_eq!(serde_json::to_string(&owned).unwrap(), LEGACY_STARK_JSON);
-    }
-
-    #[test]
-    fn legacy_stark_json_without_stats_defaults_to_zero() {
-        let mut legacy: serde_json::Value = serde_json::from_str(LEGACY_STARK_JSON).unwrap();
-        legacy.as_object_mut().unwrap().remove("stat");
-        let decoded: ProofEnum = serde_json::from_value(legacy).unwrap();
-        assert_eq!(decoded.public_values(), [0, 1, 255, 2_013_265_920]);
-        let stat = &decoded.as_stark_proof().unwrap().stat;
-        assert_eq!(stat.total_cycles, 0);
-        assert_eq!(stat.execution_time_mills, 0);
-        assert_eq!(stat.proving_time_mills, 0);
-    }
-
-    #[test]
-    fn former_evm_json_is_rejected() {
-        // Former EvmProof fields: raw proof bytes and 46 flattened scalar instances,
-        // each encoded as base64. Neither payload may be accepted as a STARK proof.
-        for legacy in [
-            json!({"proof": "", "instances": ""}),
+    fn legacy_and_wrong_version_proofs_are_rejected() {
+        for payload in [
+            json!({"proofs": "AAAAAAAAAAA=", "public_values": "AAAAAAAAAAA="}),
+            json!({"proof": "AQID", "instances": ""}),
+            json!({"version": "openvm-1.7", "proof": "AQID", "public_values": "AAAAAAAAAAA="}),
             json!({
-                "proof": "AQID",
-                "instances": BASE64_STANDARD.encode([0u8; 46 * 32]),
+                "version": "openvm-2.0", "proof": "AQID", "public_values": "AAAAAAAAAAA=",
+                "baseline": {}
             }),
         ] {
-            assert!(serde_json::from_value::<ProofEnum>(legacy.clone()).is_err());
-            assert!(serde_json::from_value::<StarkProof>(legacy).is_err());
+            assert!(serde_json::from_value::<ProofEnum>(payload).is_err());
         }
+    }
+
+    #[test]
+    fn malformed_v2_proof_cannot_be_decoded() {
+        let proof: ProofEnum = serde_json::from_value(json!({
+            "version": "openvm-2.0", "proof": "", "public_values": "AAAAAAAAAAA="
+        }))
+        .unwrap();
+        assert!(proof.as_stark_proof().unwrap().decode().is_err());
     }
 }

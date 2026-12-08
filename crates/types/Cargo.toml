@@ -8,12 +8,13 @@ repository.workspace = true
 version.workspace = true
 
 [dependencies]
+openvm-verify-stark-host.workspace = true
+openvm-recursion-circuit.workspace = true
 types-base = { path = "base", package = "scroll-zkvm-types-base" }
 types-chunk = { path = "chunk", package = "scroll-zkvm-types-chunk" }
 types-batch = { path = "batch", package = "scroll-zkvm-types-batch", features = ["host"] }
 
 openvm-sdk = { workspace = true }
-openvm-native-recursion.workspace = true
 openvm-stark-sdk = { workspace = true, default-features = false }
 
 alloy-primitives = { workspace = true, features = ["tiny-keccak"] }

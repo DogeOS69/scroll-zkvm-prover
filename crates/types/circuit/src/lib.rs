@@ -39,7 +39,7 @@ pub trait Circuit {
     }
 }
 
-const NUM_PUBLIC_VALUES: usize = 32;
+use types_base::aggregation::NUM_PUBLIC_VALUES;
 
 /// Circuit that additional aggregates proofs from other [`Circuits`][Circuit].
 pub trait AggCircuit: Circuit
@@ -59,9 +59,12 @@ where
     fn verify_proofs(witness: &Self::Witness) -> Vec<AggregationInput> {
         let proofs = witness.get_proofs();
 
-        for proof in proofs.iter() {
+        assert!(!proofs.is_empty(), "at least one child proof is required");
+        let input_commits: Vec<[u8; 32]> = openvm::io::read();
+        assert_eq!(proofs.len(), input_commits.len(), "wrong child proof count");
+        for (proof, input_commit) in proofs.iter().zip(input_commits) {
             Self::verify_commitments(&proof.commitment);
-            verify_proof(&proof.commitment, proof.public_values.as_slice());
+            verify_proof(&proof.commitment, &proof.public_values, &input_commit);
         }
 
         proofs
@@ -97,33 +100,31 @@ where
     }
 }
 
-/// Verify a root proof. The real "proof" will be loaded from StdIn.
-fn verify_proof(commitment: &ProgramCommitment, public_inputs: &[u32]) {
-    // Sanity check for the number of public-input values.
+/// Check the commitments and public values authenticated by the verify-STARK deferral.
+fn verify_proof(commitment: &ProgramCommitment, public_inputs: &[u32], input_commit: &[u8; 32]) {
+    use openvm_verify_stark_guest::{ProofOutput, verify_stark};
+
     assert_eq!(public_inputs.len(), NUM_PUBLIC_VALUES);
 
-    const HEAP_START_ADDRESS: u32 = 1 << 24;
-    const FIELDS_PER_U32: u32 = 4;
+    fn commitment_bytes(words: [u32; 8]) -> [u8; 32] {
+        let mut bytes = [0; 32];
+        for (dst, word) in bytes.chunks_exact_mut(4).zip(words) {
+            dst.copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
 
-    // Store the expected public values into the beginning of the native heap.
-    // Copied from https://github.com/openvm-org/openvm/blob/4973d38cb3f2e14ebdd59e03802e65bb657ee422/guest-libs/verify_stark/src/lib.rs#L37
-    let mut native_addr = HEAP_START_ADDRESS;
-    for &x in &commitment.exe {
-        openvm::io::store_u32_to_native(native_addr, x);
-        native_addr += FIELDS_PER_U32;
-    }
-    for &x in &commitment.vm {
-        openvm::io::store_u32_to_native(native_addr, x);
-        native_addr += FIELDS_PER_U32;
-    }
-    for &x in public_inputs {
-        openvm::io::store_u32_to_native(native_addr, x);
-        native_addr += FIELDS_PER_U32;
-    }
-    #[cfg(all(target_os = "zkvm", target_arch = "riscv32"))]
-    unsafe {
-        std::arch::asm!(include_str!("../../../build-guest/root_verifier.asm"),)
-    }
+    verify_stark::<0>(
+        input_commit,
+        &ProofOutput {
+            app_exe_commit: commitment_bytes(commitment.exe),
+            app_vm_commit: commitment_bytes(commitment.vm),
+            user_public_values: public_inputs
+                .iter()
+                .map(|&value| u8::try_from(value).expect("child public value must be a byte"))
+                .collect(),
+        },
+    );
 }
 
 /// This macro is used to manually drop an expression on zkvm (non x86/aarch64 targets).

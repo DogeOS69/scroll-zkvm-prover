@@ -1,52 +1,81 @@
-use openvm_sdk::commit::AppExecutionCommit;
-use openvm_sdk::keygen::AggVerifyingKey;
-use openvm_sdk::{Sdk, commit::CommitBytes};
-use scroll_zkvm_types::{proof::StarkProof, utils::serialize_vk};
-use std::path::Path;
+use eyre::{Result, bail, ensure};
+use openvm_verify_stark_host::{
+    VmStarkProof, verify_vm_stark_proof_decoded, vk::read_vk_from_file,
+};
+use scroll_zkvm_types::{
+    proof::StarkProof, types_agg::NUM_PUBLIC_VALUES, utils::serialize_vk, zkvm::program_commitment,
+};
+use std::{collections::HashMap, path::Path};
 
-pub use scroll_zkvm_types::zkvm::AGG_STARK_PROVING_KEY;
+pub use scroll_zkvm_types::zkvm::VmStarkVerifyingKey;
 
+/// Verifies STARKs against program-specific, trusted OpenVM 2 verification assets.
 pub struct UniversalVerifier {
-    pub loaded_agg_vk: AggVerifyingKey,
+    keys: HashMap<Vec<u8>, VmStarkVerifyingKey>,
 }
 
 impl UniversalVerifier {
     pub fn verify_stark_proof_with_vk(
-        agg_stark_vk: &AggVerifyingKey,
+        trusted_key: &VmStarkVerifyingKey,
         stark_proof: &StarkProof,
         vk: &[u8],
-    ) -> eyre::Result<()> {
-        let prog_commit = serialize_vk::deserialize(vk);
-
-        use openvm_continuations::verifier::internal::types::VmStarkProof;
-        let vm_stark_proof = VmStarkProof {
-            inner: stark_proof.proofs[0].clone(),
-            user_public_values: stark_proof.public_values.clone(),
-        };
-        let expected_app_commit = AppExecutionCommit {
-            app_exe_commit: CommitBytes::from_u32_digest(&prog_commit.exe),
-            app_vm_commit: CommitBytes::from_u32_digest(&prog_commit.vm),
-        };
-        Sdk::verify_proof(agg_stark_vk, expected_app_commit, &vm_stark_proof)?;
-
+    ) -> Result<()> {
+        Self::decode_and_verify(trusted_key, stark_proof, vk)?;
         Ok(())
     }
 
-    /// Load `root_verifier_vk`, falling back to the lazy aggregation key if unavailable.
-    pub fn setup<P: AsRef<Path>>(path_verifier: P) -> eyre::Result<Self> {
-        let path_agg_vk = path_verifier.as_ref().join("root_verifier_vk");
-
-        let loaded_agg_vk = openvm_sdk::fs::read_object_from_file(path_agg_vk).unwrap_or_else(
-            |_|{
-                tracing::warn!("root_Verifier_vk is not avaliable in disk, try to calculate it on-the-fly, which may be time consuming ...");
-                AGG_STARK_PROVING_KEY.get_agg_vk()
-            }
+    /// Verify before making a decoded proof available to the deferral pipeline.
+    pub fn decode_and_verify(
+        trusted_key: &VmStarkVerifyingKey,
+        stark_proof: &StarkProof,
+        vk: &[u8],
+    ) -> Result<VmStarkProof> {
+        ensure!(
+            vk == serialize_vk::serialize(&program_commitment(&trusted_key.baseline)),
+            "STARK executable or VM commitment does not match the trusted verification key"
         );
-
-        Ok(Self { loaded_agg_vk })
+        let proof = stark_proof.decode()?;
+        ensure!(
+            trusted_key.baseline.num_user_pvs == NUM_PUBLIC_VALUES
+                && proof.user_pvs_proof.public_values.len() == NUM_PUBLIC_VALUES
+                && proof.user_pvs_proof.public_values.iter().all(|&value| {
+                    use openvm_stark_backend::p3_field::PrimeField32;
+                    u8::try_from(value.as_canonical_u32()).is_ok()
+                }),
+            "expected a 32-byte public-input digest"
+        );
+        verify_vm_stark_proof_decoded(trusted_key, &proof)?;
+        Ok(proof)
     }
 
-    pub fn verify_stark_proof(&self, stark_proof: &StarkProof, vk: &[u8]) -> eyre::Result<()> {
-        Self::verify_stark_proof_with_vk(&self.loaded_agg_vk, stark_proof, vk)
+    /// Load the chunk and/or batch verification assets from a trusted release directory.
+    pub fn setup(path_verifier: impl AsRef<Path>) -> Result<Self> {
+        let mut keys = HashMap::new();
+        for circuit in ["chunk", "batch"] {
+            let path = path_verifier.as_ref().join(format!("{circuit}_stark.vk"));
+            if path.try_exists()? {
+                let key = read_vk_from_file(path)?;
+                let commitment = serialize_vk::serialize(&program_commitment(&key.baseline));
+                ensure!(
+                    keys.insert(commitment, key).is_none(),
+                    "duplicate STARK program commitments"
+                );
+            }
+        }
+        if keys.is_empty() {
+            bail!(
+                "no OpenVM 2 STARK verification keys at {}",
+                path_verifier.as_ref().display()
+            );
+        }
+        Ok(Self { keys })
+    }
+
+    pub fn verify_stark_proof(&self, stark_proof: &StarkProof, vk: &[u8]) -> Result<()> {
+        let trusted_key = self
+            .keys
+            .get(vk)
+            .ok_or_else(|| eyre::eyre!("unknown STARK program commitment"))?;
+        Self::verify_stark_proof_with_vk(trusted_key, stark_proof, vk)
     }
 }

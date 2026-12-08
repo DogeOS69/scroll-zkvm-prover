@@ -1,10 +1,4 @@
-[app_fri_params.fri_params]
-log_blowup = 1
-log_final_poly_len = 0
-num_queries = 100
-commit_proof_of_work_bits = 16
-query_proof_of_work_bits = 16
-
+# Use the OpenVM 2 SDK default 100-bit application WHIR parameters.
 [app_vm_config.rv32i]
 
 [app_vm_config.io]
@@ -35,7 +29,7 @@ supported_moduli = [
 [app_vm_config.pairing]
 supported_curves = ["Bn254"]
 
-[app_vm_config.sha256]
+[app_vm_config.sha2]
 
 [[app_vm_config.ecc.supported_curves]]
 struct_name = "Secp256k1Point"

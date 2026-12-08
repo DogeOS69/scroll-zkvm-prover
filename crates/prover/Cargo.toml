@@ -6,14 +6,19 @@ repository.workspace = true
 version.workspace = true
 
 [dependencies]
+openvm-sdk-config.workspace = true
+openvm-continuations.workspace = true
+openvm-stark-backend.workspace = true
+openvm-recursion-circuit.workspace = true
+openvm-verify-stark-circuit.workspace = true
+openvm-verify-stark-host.workspace = true
+openvm-deferral-circuit.workspace = true
 scroll-zkvm-types.workspace = true
 scroll-zkvm-verifier.workspace = true
 
 bincode_v1.workspace = true
 tracing.workspace = true
 openvm-circuit = { workspace = true }
-openvm-native-circuit = { workspace = true, default-features = false }
-openvm-native-recursion = { workspace = true }
 openvm-sdk = { workspace = true }
 openvm-stark-sdk = { workspace = true, default-features = false }
 
@@ -27,12 +32,14 @@ serde_stacker = "0.1"
 thiserror.workspace = true
 toml = "0.8"
 
+openvm-cuda-backend = { workspace = true, optional = true }
+
 cudarc = { version = "0.9", optional = true }
 
 [dev-dependencies]
 
 [features]
 default = []
-cuda = ["openvm-sdk/cuda", "dep:cudarc"]
+cuda = ["openvm-sdk/cuda", "openvm-verify-stark-circuit/cuda", "dep:openvm-cuda-backend", "dep:cudarc"]
 
 

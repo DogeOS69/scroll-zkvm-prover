@@ -3,276 +3,343 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-#[cfg(not(feature = "cuda"))]
-use openvm_native_circuit::NativeCpuBuilder as NativeBuilder;
-#[cfg(feature = "cuda")]
-use openvm_native_circuit::NativeGpuBuilder as NativeBuilder;
-
 use openvm_circuit::arch::instructions::exe::VmExe;
 use openvm_sdk::{
-    DefaultStarkEngine,
-    config::SdkVmBuilder,
-    keygen::{AggProvingKey, AggVerifyingKey},
-};
-use openvm_sdk::{
-    F, Sdk, StdIn,
-    config::{AppConfig, SdkVmConfig},
+    DefaultStarkEngine, DeferralInput, F, Sdk, StdIn,
+    config::{AggregationSystemParams, AggregationTreeConfig, AppConfig},
+    keygen::{AggProvingKey, AppProvingKey},
     prover::StarkProver,
 };
-use scroll_zkvm_types::{types_agg::ProgramCommitment, utils::serialize_vk};
-use scroll_zkvm_verifier::verifier::{AGG_STARK_PROVING_KEY, UniversalVerifier};
+use openvm_sdk_config::SdkVmConfig;
+#[cfg(not(feature = "cuda"))]
+use openvm_sdk_config::SdkVmCpuBuilder as VmBuilder;
+#[cfg(feature = "cuda")]
+use openvm_sdk_config::SdkVmGpuBuilder as VmBuilder;
+use scroll_zkvm_types::{
+    proof::{ProofEnum, StarkProof, StarkProofStat},
+    types_agg::ProgramCommitment,
+    utils::serialize_vk,
+    zkvm::{VmStarkVerifyingKey, program_commitment},
+};
+use scroll_zkvm_verifier::verifier::UniversalVerifier;
 use tracing::instrument;
 
-type SdkAppConfig = AppConfig<SdkVmConfig>;
+use crate::{
+    Error,
+    setup::{read_app_config, read_app_exe},
+    task::ProvingTask,
+};
 
-// Re-export from openvm_sdk.
-pub use openvm_sdk::{self};
+mod deferral;
+use deferral::StarkDeferral;
+pub use deferral::configure_stark_deferral;
 
-use crate::setup::read_app_exe;
-use crate::{Error, setup::read_app_config, task::ProvingTask};
+const AGG_TREE: AggregationTreeConfig = AggregationTreeConfig {
+    num_children_leaf: 4,
+    num_children_internal: 2,
+};
 
-use scroll_zkvm_types::proof::{ProofEnum, StarkProof, StarkProofStat};
+type AppStarkProver = StarkProver<DefaultStarkEngine, VmBuilder>;
 
-/// Generic prover.
 pub struct Prover {
-    /// Prover name
     pub prover_name: String,
-    /// The program exe.
     pub app_exe: Arc<VmExe<F>>,
-    /// Prover configuration.
     pub config: ProverConfig,
-    /// SDKConfig
-    app_config: SdkAppConfig,
-    /// Lazily initialized SDK
+    app_config: AppConfig<SdkVmConfig>,
     sdk: OnceLock<Sdk>,
-    /// Lazily initialized stark prover
-    prover: OnceLock<StarkProver<DefaultStarkEngine, SdkVmBuilder, NativeBuilder>>,
-    /// Optional caller-owned canonical aggregation key. `None` preserves the
-    /// legacy lazy `AGG_STARK_PROVING_KEY` path.
-    external_agg_pk: Option<AggProvingKey>,
+    stark_prover: OnceLock<AppStarkProver>,
+    external_agg_key: Option<(AggProvingKey, VmStarkVerifyingKey)>,
+    deferral: Option<StarkDeferral>,
 }
 
-/// Configure the [`Prover`].
 #[derive(Debug, Clone, Default)]
 pub struct ProverConfig {
-    /// Path to find applications's app.vmexe.
     pub path_app_exe: PathBuf,
-    /// Path to find application's OpenVM config.
     pub path_app_config: PathBuf,
-    /// The maximum length for a single OpenVM segment.
-    pub segment_len: Option<usize>,
+    /// Optional runtime segmentation budget in bytes. The trace height bound
+    /// comes from the application WHIR parameters in the guest configuration.
+    pub segment_max_memory: Option<usize>,
 }
 
-const DEFAULT_SEGMENT_SIZE: usize = (1 << 22) - 1000;
-
 impl Prover {
-    /// Setup the [`Prover`] given paths to the application's exe and proving key.
     #[instrument("Prover::setup")]
     pub fn setup(config: ProverConfig, name: Option<&str>) -> Result<Self, Error> {
         Self::setup_inner(config, name, None)
     }
 
-    /// Setup the prover with an externally owned aggregation proving key.
-    ///
-    /// The supplied key is checked against the caller's expected aggregation
-    /// verifying key before any SDK or app prover is initialized. Both proving
-    /// and post-prove verification then use this key, so this path never
-    /// initializes [`AGG_STARK_PROVING_KEY`].
+    /// Supply an OpenVM 2 aggregation key and the independently trusted
+    /// verification key for this executable and VM. Verify the aggregation key
+    /// before initializing OpenVM and check the full baseline before first use.
     #[instrument("Prover::setup_with_agg_pk", skip_all)]
     pub fn setup_with_agg_pk(
         config: ProverConfig,
         name: Option<&str>,
         agg_pk: AggProvingKey,
-        expected_agg_vk: &AggVerifyingKey,
+        expected_vk: &VmStarkVerifyingKey,
     ) -> Result<Self, Error> {
-        validate_external_agg_pk(&agg_pk, expected_agg_vk)?;
-        Self::setup_inner(config, name, Some(agg_pk))
+        validate_external_agg_pk(&agg_pk, expected_vk)?;
+        Self::setup_inner(config, name, Some((agg_pk, expected_vk.clone())))
     }
 
     fn setup_inner(
         config: ProverConfig,
         name: Option<&str>,
-        external_agg_pk: Option<AggProvingKey>,
+        external_agg_key: Option<(AggProvingKey, VmStarkVerifyingKey)>,
     ) -> Result<Self, Error> {
         let mut app_config = read_app_config(&config.path_app_config)?;
-        let segment_len = config.segment_len.unwrap_or(DEFAULT_SEGMENT_SIZE);
-        let segmentation_limits = &mut app_config.app_vm_config.system.config.segmentation_limits;
-        segmentation_limits.max_trace_height = segment_len as u32;
-        segmentation_limits.max_cells = 1_200_000_000_usize; // For 24G vram
-
-        let app_exe = read_app_exe(&config.path_app_exe)?;
+        if let Some(max_memory) = config.segment_max_memory {
+            app_config
+                .app_vm_config
+                .system
+                .config
+                .segmentation_max_memory = max_memory;
+        }
+        let app_exe = Arc::new(read_app_exe(&config.path_app_exe)?);
         Ok(Self {
-            app_exe: Arc::new(app_exe),
+            prover_name: name.unwrap_or("universal").to_owned(),
             config,
-            prover_name: name.unwrap_or("universal").to_string(),
             app_config,
+            app_exe,
             sdk: OnceLock::new(),
-            prover: OnceLock::new(),
-            external_agg_pk,
+            stark_prover: OnceLock::new(),
+            external_agg_key,
+            deferral: None,
         })
     }
 
-    /// Release OpenVM SDK resources
-    pub fn reset(&mut self) {
-        self.sdk = OnceLock::new();
-        self.prover = OnceLock::new();
+    /// Enable batch proving using the trusted chunk verification asset.
+    /// This checks that the generated deferral circuit matches the released VM config.
+    pub fn enable_deferral(&mut self, child_vk: VmStarkVerifyingKey) -> Result<(), Error> {
+        if self.app_config.app_vm_config.deferral.is_none() {
+            return Err(Error::Keygen(
+                "guest configuration has no STARK deferral extension".into(),
+            ));
+        }
+        let deferral = StarkDeferral::new(&mut self.app_config, child_vk)?;
+        self.deferral = Some(deferral);
+        self.reset();
+        Ok(())
     }
 
-    /// Get or initialize the SDK lazily
+    /// Release cached application proving resources. The deferral setup and
+    /// caller-supplied aggregation key are retained for the next proof.
+    pub fn reset(&mut self) {
+        self.stark_prover = OnceLock::new();
+        self.sdk = OnceLock::new();
+    }
+
     fn get_sdk(&self) -> Result<&Sdk, Error> {
         self.sdk.get_or_try_init(|| {
-            tracing::info!("Lazy initializing SDK...");
-            let mut sdk = Sdk::new(self.app_config.clone()).expect("sdk init failed");
-            sdk.agg_tree_config_mut().num_children_internal = 2;
-            // The external path avoids initializing the process-global key.
-            // Existing callers retain the legacy lazy global behavior.
-            let agg_pk = self
-                .external_agg_pk
-                .clone()
-                .unwrap_or_else(|| AGG_STARK_PROVING_KEY.clone());
-            let sdk = sdk.with_agg_pk(agg_pk);
+            if self.app_config.app_vm_config.deferral.is_some() && self.deferral.is_none() {
+                return Err(Error::Keygen(
+                    "enable STARK deferral with the trusted child key first".into(),
+                ));
+            }
+            let mut builder = Sdk::builder().agg_tree_config(AGG_TREE);
+            if let Some(deferral) = &self.deferral {
+                builder = builder.deferral_agg_prover(deferral.agg_prover());
+            }
+            if let Some((agg_pk, expected_vk)) = &self.external_agg_key {
+                let app_pk = AppProvingKey::keygen(self.app_config.clone())
+                    .map_err(|e| Error::Keygen(e.to_string()))?;
+                if app_pk.app_vm_pk.vm_pk.get_vk().pre_hash
+                    != expected_vk.baseline.app_vk_commit.vk_pre_hash
+                {
+                    return Err(Error::Keygen(
+                        "app configuration does not match the external aggregation key".into(),
+                    ));
+                }
+                if self.deferral.as_ref().map(StarkDeferral::hook_commit)
+                    != expected_vk.baseline.expected_def_hook_commit
+                {
+                    return Err(Error::Keygen(
+                        "deferral hook does not match the external aggregation key".into(),
+                    ));
+                }
+                builder = builder.app_pk(app_pk).agg_pk(agg_pk.clone());
+            } else {
+                builder = builder
+                    .app_config(self.app_config.clone())
+                    .agg_params(AggregationSystemParams::default());
+            }
+            let sdk = builder.build().map_err(|e| Error::Keygen(e.to_string()))?;
+            if let Some((_, expected_vk)) = &self.external_agg_key {
+                let prover = sdk
+                    .prover(self.app_exe.clone())
+                    .map_err(|e| Error::Keygen(e.to_string()))?;
+                ensure_key_matches(
+                    &prover.generate_baseline(),
+                    &expected_vk.baseline,
+                    "application baseline does not match the external aggregation key",
+                )?;
+                let _ = self.stark_prover.set(prover);
+            }
             Ok(sdk)
         })
     }
 
-    /// Get or initialize the prover lazily
-    fn get_prover_mut(
-        &mut self,
-    ) -> Result<&mut StarkProver<DefaultStarkEngine, SdkVmBuilder, NativeBuilder>, Error> {
-        if self.prover.get().is_none() {
-            tracing::info!("Lazy initializing prover...");
-            let sdk = self.get_sdk()?;
-            // 5s
-            let prover = sdk.prover(self.app_exe.clone()).unwrap();
-            let _ = self.prover.set(prover);
-        }
-        Ok(self.prover.get_mut().unwrap())
-    }
-    /// Pick up loaded app commit, to distinguish from which circuit the proof comes
-    pub fn get_app_commitment(&mut self) -> ProgramCommitment {
-        let prover = self.get_prover_mut().expect("Failed to initialize prover");
-        let commits = prover.app_commit();
-        let exe = commits.app_exe_commit.to_u32_digest();
-        let vm = commits.app_vm_commit.to_u32_digest();
-        ProgramCommitment { exe, vm }
+    fn stark_prover(&self) -> Result<&AppStarkProver, Error> {
+        // External key setup validates and may seed the prover along with the SDK.
+        let sdk = self.get_sdk()?;
+        self.stark_prover.get_or_try_init(|| {
+            sdk.prover(self.app_exe.clone())
+                .map_err(|e| Error::Keygen(e.to_string()))
+        })
     }
 
-    /// Pick up loaded app commit as "vk" in proof, to distinguish from which circuit the proof comes
-    pub fn get_app_vk(&mut self) -> Vec<u8> {
+    /// The verification material derived from this prover's trusted configuration.
+    pub fn trusted_stark_vk(&self) -> Result<VmStarkVerifyingKey, Error> {
+        let prover = self.stark_prover()?;
+        Ok(VmStarkVerifyingKey {
+            mvk: self.get_sdk()?.agg_vk().as_ref().clone(),
+            baseline: prover.generate_baseline(),
+        })
+    }
+
+    pub fn get_app_commitment(&self) -> ProgramCommitment {
+        let prover = self.stark_prover().expect("failed to initialize prover");
+        program_commitment(&prover.generate_baseline())
+    }
+
+    pub fn get_app_vk(&self) -> Vec<u8> {
         serialize_vk::serialize(&self.get_app_commitment())
     }
 
-    /// Generate and verify a STARK proof for the task.
-    #[instrument("Prover::gen_proof_universal", skip_all, fields(task_id))]
-    pub fn gen_proof_universal(&mut self, task: &impl ProvingTask) -> Result<ProofEnum, Error> {
-        let task_id = task.identifier();
-        tracing::debug!(name: "generate_root_verifier_input", task_id);
-
-        let stdin = task.build_guest_input();
-
-        let proof = self.gen_proof_stark(stdin)?.into();
-
-        tracing::info!(
-            "app proof generated for {}, task id {task_id}",
-            self.prover_name
-        );
-        Ok(proof)
+    /// Prepare a task for both execution and proving. For batches, verify each
+    /// STARK against the trusted chunk key before constructing the deferral inputs.
+    pub fn prepare_task_input(
+        &self,
+        task: &impl ProvingTask,
+    ) -> Result<(StdIn, Vec<DeferralInput>), Error> {
+        let mut stdin = task.build_guest_input();
+        match (&self.deferral, task.aggregated_proofs()) {
+            (None, []) if self.app_config.app_vm_config.deferral.is_none() => Ok((stdin, vec![])),
+            (None, _) => Err(Error::GenProof(
+                "enable STARK deferral with the trusted child key first".into(),
+            )),
+            (Some(_), []) => Err(Error::GenProof(
+                "batch requires at least one chunk proof".into(),
+            )),
+            (Some(deferral), proofs) => {
+                let inputs = deferral.prepare_input(&mut stdin, proofs)?;
+                Ok((stdin, inputs))
+            }
+        }
     }
 
-    /// Execute the guest program to get the cycle count.
+    /// Generate and verify a STARK proof for a chunk or batch task.
+    #[instrument("Prover::gen_proof_universal", skip_all, fields(task_id = task.identifier()))]
+    pub fn gen_proof_universal(&mut self, task: &impl ProvingTask) -> Result<ProofEnum, Error> {
+        let (stdin, deferral_inputs) = self.prepare_task_input(task)?;
+        Ok(self.prove_stark(stdin, &deferral_inputs)?.into())
+    }
+
     pub fn execute_and_check_with_full_result(
         &self,
         stdin: &StdIn,
     ) -> Result<crate::utils::vm::ExecutionResult, Error> {
-        let sdk = self.get_sdk()?;
-        let t = std::time::Instant::now();
-        let exec_result = crate::utils::vm::execute_guest(
-            sdk,
-            self.app_config.app_vm_config.as_ref(),
-            self.app_exe.clone(),
-            stdin,
-        )
-        .map_err(|e| Error::GenProof(e.to_string()))?;
-        let execution_time_mills = t.elapsed().as_millis() as u64;
-        let execution_time_s = execution_time_mills as f32 / 1000.0f32;
-        let exec_speed = (exec_result.total_cycle as f32 / 1_000_000.0f32) / execution_time_s; // MHz
-        tracing::info!(
-            "total cycle of {}: {}, exec speed: {:.2}MHz, exec time: {:2}s",
-            self.prover_name,
-            exec_result.total_cycle,
-            exec_speed,
-            execution_time_s
-        );
-        Ok(exec_result)
+        crate::utils::vm::execute_guest(self.get_sdk()?, self.app_exe.clone(), stdin)
+            .map_err(|e| Error::GenProof(e.to_string()))
     }
 
-    /// Execute the guest program to get the cycle count.
     pub fn execute_and_check(&self, stdin: &StdIn) -> Result<u64, Error> {
         self.execute_and_check_with_full_result(stdin)
-            .map(|res| res.total_cycle)
+            .map(|result| result.total_cycle)
     }
 
-    /// Generate a [root proof][root_proof].
-    ///
-    /// [root_proof][openvm_sdk::verifier::root::types::RootVmVerifierInput]
+    /// Generate and verify a STARK for a guest without child proofs.
     pub fn gen_proof_stark(&mut self, stdin: StdIn) -> Result<StarkProof, Error> {
-        // Here we always do an execution of the guest program to get the cycle count.
-        // and do precheck before proving like ensure PI != 0
+        if self.app_config.app_vm_config.deferral.is_some() {
+            return Err(Error::GenProof(
+                "use gen_proof_universal with the batch task and child proofs".into(),
+            ));
+        }
+        self.prove_stark(stdin, &[])
+    }
+
+    fn prove_stark(
+        &mut self,
+        stdin: StdIn,
+        deferral_inputs: &[DeferralInput],
+    ) -> Result<StarkProof, Error> {
         let t = std::time::Instant::now();
         let total_cycles = self.execute_and_check(&stdin)?;
         let execution_time_mills = t.elapsed().as_millis() as u64;
 
+        let vk = self.trusted_stark_vk()?;
         let t = std::time::Instant::now();
-        let prover = self.get_prover_mut()?;
-        let proof = prover.prove(stdin);
+        let prover = self
+            .stark_prover
+            .get_mut()
+            .expect("initialized STARK prover");
+        let (proof, _) = prover
+            .prove(stdin, deferral_inputs)
+            .map_err(|e| Error::GenProof(e.to_string()))?;
         let proving_time_mills = t.elapsed().as_millis() as u64;
-        let proving_time_s = proving_time_mills as f32 / 1000.0f32;
-        let prove_speed = (total_cycles as f32 / 1_000_000.0f32) / proving_time_s; // MHz
-        tracing::info!(
-            "{} proving speed: {:.2}MHz, cycles: {total_cycles}, time: {:.2}s",
-            self.prover_name,
-            prove_speed,
-            proving_time_s
-        );
-        let proof = proof.map_err(|e| Error::GenProof(e.to_string()))?;
-        let stat = StarkProofStat {
-            total_cycles,
-            proving_time_mills,
-            execution_time_mills,
-        };
-        let proof = StarkProof {
-            proofs: vec![proof.inner],
-            public_values: proof.user_public_values,
-            //exe_commitment: comm.exe,
-            //vm_commitment: comm.vm,
-            stat,
-        };
-        tracing::info!("verifing stark proof");
-        let agg_vk = self
-            .external_agg_pk
-            .as_ref()
-            .map(AggProvingKey::get_agg_vk)
-            .unwrap_or_else(|| AGG_STARK_PROVING_KEY.get_agg_vk());
-        UniversalVerifier::verify_stark_proof_with_vk(&agg_vk, &proof, &self.get_app_vk())
-            .map_err(|e| Error::VerifyProof(e.to_string()))?;
-        tracing::info!("verifing stark proof done");
+        tracing::info!(%self.prover_name, total_cycles, execution_time_mills, proving_time_mills, "guest STARK proved");
+
+        let proof = StarkProof::from_vm_proof(
+            &proof,
+            StarkProofStat {
+                total_cycles,
+                execution_time_mills,
+                proving_time_mills,
+            },
+        )?;
+        UniversalVerifier::verify_stark_proof_with_vk(
+            &vk,
+            &proof,
+            &serialize_vk::serialize(&program_commitment(&vk.baseline)),
+        )
+        .map_err(|e| Error::VerifyProof(e.to_string()))?;
         Ok(proof)
     }
 }
 
-fn validate_external_agg_pk(
-    agg_pk: &AggProvingKey,
-    expected_agg_vk: &AggVerifyingKey,
+/// Create the SDK used to build/transpile guest programs with the same aggregation settings
+/// as the application prover.
+pub fn build_guest_sdk(
+    app_config: AppConfig<SdkVmConfig>,
+    deferral: Option<openvm_sdk::prover::DeferralAggProver>,
+) -> Result<Sdk, openvm_sdk::SdkError> {
+    let mut builder = Sdk::builder()
+        .app_config(app_config)
+        .agg_params(AggregationSystemParams::default())
+        .agg_tree_config(AGG_TREE);
+    if let Some(deferral) = deferral {
+        builder = builder.deferral_agg_prover(deferral);
+    }
+    builder.build()
+}
+
+fn ensure_key_matches<T: serde::Serialize>(
+    actual: &T,
+    expected: &T,
+    error: &str,
 ) -> Result<(), Error> {
-    let actual = bincode_v1::serialize(&agg_pk.get_agg_vk())
-        .map_err(|e| Error::Keygen(format!("serialize supplied aggregation verifying key: {e}")))?;
-    let expected = bincode_v1::serialize(expected_agg_vk)
-        .map_err(|e| Error::Keygen(format!("serialize expected aggregation verifying key: {e}")))?;
-    if actual != expected {
-        return Err(Error::Keygen(
-            "externally supplied aggregation proving key does not match expected verifying key"
-                .to_string(),
-        ));
+    let encode = |key: &T| bincode_v1::serialize(key).map_err(|e| Error::Keygen(e.to_string()));
+    if encode(actual)? != encode(expected)? {
+        return Err(Error::Keygen(error.into()));
     }
     Ok(())
+}
+
+fn validate_external_agg_pk(
+    agg_pk: &AggProvingKey,
+    expected_vk: &VmStarkVerifyingKey,
+) -> Result<(), Error> {
+    let baseline = &expected_vk.baseline;
+    if agg_pk.prefix.leaf.get_vk().pre_hash != baseline.leaf_vk_commit.vk_pre_hash
+        || agg_pk.prefix.internal_for_leaf.get_vk().pre_hash
+            != baseline.internal_for_leaf_vk_commit.vk_pre_hash
+    {
+        return Err(Error::Keygen(
+            "aggregation proving key prefix does not match the trusted baseline".into(),
+        ));
+    }
+    ensure_key_matches(
+        &agg_pk.internal_recursive.get_vk(),
+        &expected_vk.mvk,
+        "external aggregation proving key does not match the trusted recursive verifying key",
+    )
 }
