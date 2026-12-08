@@ -42,7 +42,9 @@ All five SBV crates use tag `tsuki-v0.14.3`, locked to merged SBV PR #38 commit
 protocol-contract slot layout and fork-order enforcement, AuditHub 1456 items
 2, 4 and 8) and Reth tag `tsuki-v0.14`
 (`005acc083ccad7c6d76b28e2da8cbe7593cc3a14`). DogeOS REVM
-remains on `tsuki-v0.13`; OpenVM remains on `v1.7.0`.
+remains on `tsuki-v0.13`. The prover uses OpenVM v2.0.2 with STARK backend
+v2.0.1. See the [OpenVM 2 migration guide](../docs/openvm-v2-migration.md) for
+host API and guest asset updates.
 
 Run `make test-chunk-witness-checks` before rebuilding guest assets. This
 repin retains main's codec V12 semantics and adds no checkpoint configuration.

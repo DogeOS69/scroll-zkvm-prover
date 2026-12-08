@@ -35,8 +35,12 @@ Downstream repositories such as `dogeos-core` that declare OpenVM 1.7 directly n
 those pins and adapt their prover/verifier calls together. Rebuild their guests and refresh all
 embedded executable, VM, and downstream commitments that refer to these guest programs.
 Replace cached or queued OpenVM 1 proofs and replay any affected batch work with newly proved
-chunks. Any use of externally provisioned program or configuration IDs, such as Axiom's,
-also requires new IDs for the rebuilt programs.
+chunks.
+
+For Axiom, register the rebuilt OpenVM 2 program and its VM configuration. Pass the
+newly registered IDs to `AxiomProgram::new(program_id, config_id)`. Replace calls to
+`AxiomProgram::chunk`, `AxiomProgram::batch`, and `axiom::get_config_id`, which used
+the old fixed configuration IDs.
 
 ## Proving and verification
 
