@@ -4,11 +4,11 @@ Critical context for AI agents working on this repo. Read this before making cha
 
 ## Project Structure
 
-- **Guest circuits**: `crates/circuits/{chunk,batch,bundle}-circuit/` — RISC-V ELFs compiled to `.vmexe`
+- **Guest circuits**: `crates/circuits/{chunk,batch}-circuit/` — RISC-V ELFs compiled to `.vmexe`
 - **Build tool**: `crates/build-guest/` — generates guest assets, commitments, verifier contract
 - **Host prover**: `crates/prover/` — loads guest executables and runs STARK/SNARK proving
-- **Integration tests**: `crates/integration/` — end-to-end tests (chunk → batch → bundle)
-- **Asset outputs**: `releases/dev/{chunk,batch,bundle,verifier}/`
+- **Integration tests**: `crates/integration/` — end-to-end tests (chunk → batch)
+- **Asset outputs**: `releases/dev/{chunk,batch,verifier}/`
 - **Test outputs**: `.output/` — cached proofs and intermediate artifacts
 
 ## OpenVM Version Sensitivity
@@ -54,7 +54,7 @@ This project uses **OpenVM** as its ZKVM. Guest executables (`.vmexe`) and host 
 
 6. **Clear test output cache** before re-running integration tests:
    ```bash
-   rm -rf .output/bundle-tests-*/
+   rm -rf .output/{chunk,batch}-tests-*/
    ```
    Integration tests reuse cached proofs by default. Stale proofs from a previous OpenVM version will cause failures.
 
@@ -84,7 +84,6 @@ The `build-guest.sh` script may fail if a stale `build-guest.cid` file exists. U
 cargo run --release -p scroll-zkvm-build-guest -- --mode force
 
 # Run end-to-end tests (ALWAYS use make, never raw cargo test)
-GPU=1 make test-e2e-bundle
 GPU=1 make test-e2e-batch
 GPU=1 make test-e2e-chunk
 ```
@@ -98,7 +97,7 @@ The Makefile sets `RUST_MIN_STACK=16777216` (16 MB) and `CARGO_CONFIG_FLAG`. Run
 
 | File / Dir | Purpose |
 |------------|---------|
-| `releases/dev/{chunk,batch,bundle}/app.vmexe` | Guest executables |
+| `releases/dev/{chunk,batch}/app.vmexe` | Guest executables |
 | `releases/dev/verifier/openVmVk.json` | Program commitments loaded by integration tests |
 | `crates/circuits/*-circuit/openvm.toml` | Guest VM configs (FRI params, PoW bits) |
 | `crates/circuits/*-circuit/commitments.rs` | Hardcoded commitment arrays |
@@ -109,5 +108,5 @@ The Makefile sets `RUST_MIN_STACK=16777216` (16 MB) and `CARGO_CONFIG_FLAG`. Run
 ## Guest Config Notes
 
 - `chunk-circuit`: requires `system.config.continuation_enabled = true`
-- `batch-circuit` / `bundle-circuit`: include `leaf_fri_params` with `num_queries = 193`, `commit_proof_of_work_bits = 20`
+- `batch-circuit`: include `leaf_fri_params` with `num_queries = 193`, `commit_proof_of_work_bits = 20`
 - FRI params format changed in OpenVM 1.6.0: `proof_of_work_bits` → `commit_proof_of_work_bits` + `query_proof_of_work_bits`

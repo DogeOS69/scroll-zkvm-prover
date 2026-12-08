@@ -10,7 +10,6 @@ use scroll_zkvm_types::{
             BatchHeader, BatchHeaderV6, BatchHeaderV7, BatchHeaderValidium, BatchInfo,
             BatchWitness, N_BLOB_BYTES, ReferenceHeader, build_point_eval_witness,
         },
-        bundle::{BundleInfo, BundleWitness},
         chunk::{ChunkInfo, ChunkWitness},
     },
     types_agg::AggregationInput,
@@ -118,10 +117,6 @@ pub fn metadata_from_chunk_witnesses(witness: ChunkWitness) -> eyre::Result<Chun
 }
 
 pub fn metadata_from_batch_witnesses(witness: &BatchWitness) -> eyre::Result<BatchInfo> {
-    Ok(witness.into())
-}
-
-pub fn metadata_from_bundle_witnesses(witness: &BundleWitness) -> eyre::Result<BundleInfo> {
     Ok(witness.into())
 }
 

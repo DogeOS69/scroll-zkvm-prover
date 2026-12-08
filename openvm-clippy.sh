@@ -27,4 +27,3 @@ clippycmd="cargo +${OPENVM_RUST_TOOLCHAIN} clippy \
 cd "${repo_root}"
 cd crates/circuits/chunk-circuit; eval "$clippycmd"; cd ./../../..
 cd crates/circuits/batch-circuit; eval "$clippycmd"; cd ./../../..
-cd crates/circuits/bundle-circuit; eval "$clippycmd"; cd ./../../..

@@ -201,7 +201,7 @@ impl Version {
 
     /// Parses a version byte, accepting only TsukiV2 (version byte 12).
     ///
-    /// The chunk, batch and bundle guests and the chunk executor use this in place of
+    /// The chunk and batch guests and the chunk executor use this in place of
     /// [`Version::from`]. Earlier Scroll versions hash chunk and batch public inputs without the
     /// version byte, and some of them with the same encoding, so a public-input hash does not say
     /// which version produced it. Refusing every other byte up front means a legacy witness or

@@ -28,24 +28,20 @@ release_new() {
   # Read verification keys from JSON file
   chunk_vk=$(jq -r '.chunk_vk' "$VK_JSON")
   batch_vk=$(jq -r '.batch_vk' "$VK_JSON")
-  bundle_vk=$(jq -r '.bundle_vk' "$VK_JSON")
 
   # Create directories and copy files
   mkdir -p "$RELEASES_DIR/chunk/$chunk_vk"
   mkdir -p "$RELEASES_DIR/batch/$batch_vk"
-  mkdir -p "$RELEASES_DIR/bundle/$bundle_vk"
 
   # Copy contents (including hidden files) safely with POSIX cp -R
   cp -R "$DEV_DIR/chunk/." "$RELEASES_DIR/chunk/$chunk_vk/"
   cp -R "$DEV_DIR/batch/." "$RELEASES_DIR/batch/$batch_vk/"
-  cp -R "$DEV_DIR/bundle/." "$RELEASES_DIR/bundle/$bundle_vk/"
   mkdir -p "$VERIFIER_RELEASES_DIR"
   mv "$DEV_DIR"/* "$VERIFIER_RELEASES_DIR"
 
   echo "Files organized for release successfully:"
   echo "  chunk files -> $RELEASES_DIR/chunk/$chunk_vk"
   echo "  batch files -> $RELEASES_DIR/batch/$batch_vk"
-  echo "  bundle files -> $RELEASES_DIR/bundle/$bundle_vk"
   echo "  verifier files -> $VERIFIER_RELEASES_DIR"
   echo "  recursivly upload releases directory"
 

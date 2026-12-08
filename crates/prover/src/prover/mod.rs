@@ -283,8 +283,7 @@ impl Prover {
     /// Generate an [evm proof][evm_proof].
     ///
     /// Not used by DogeOS and not supported in this fork. The returned proof is NOT verified;
-    /// it is kept only for the upstream integration tests (the bundle e2e tests verify it
-    /// separately).
+    /// callers must verify it separately.
     ///
     /// [evm_proof][openvm_native_recursion::halo2::EvmProof]
     pub fn gen_proof_snark(&mut self, stdin: StdIn) -> Result<OpenVmEvmProof, Error> {

@@ -15,7 +15,6 @@ on:
       - crates/types/**/*
       - crates/circuits/chunk-circuit/**/*
       - crates/circuits/batch-circuit/**/*
-      - crates/circuits/bundle-circuit/**/*
       - crates/build-guest/**/*
   push:
     branches:
@@ -34,7 +33,6 @@ on:
       - crates/types/**/*
       - crates/circuits/chunk-circuit/**/*
       - crates/circuits/batch-circuit/**/*
-      - crates/circuits/bundle-circuit/**/*
       - crates/build-guest/**/*
   workflow_dispatch:
 

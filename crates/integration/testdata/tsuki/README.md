@@ -165,7 +165,7 @@ The resulting identities are:
 These hashes identify the external artifacts used for this proving run. This
 fixture-only change does not replace the repository's canonical generated
 commitment files: changing that release identity requires the containerized
-`make build-guest` path and a complete chunk, batch, and bundle rebuild.
+`make build-guest` path and a complete chunk and batch rebuild.
 
 With that release staged under `releases/dogeos-openvm17-tsuki-dog424`, the
 following Make targets execute the four chunks, generate and verify all four
@@ -198,5 +198,5 @@ A fresh OpenVM 1.7 chunk guest was also built with
 That guest successfully executed all four golden chunks (`1..=8`, `9..=16`,
 `17..=20`, and `21..=26`) without unresolved MPT access. This was a local
 diagnostic build only: it does not replace the repository's canonical guest
-commitments or satisfy the release gate for rebuilding and testing chunk, batch,
-and bundle assets through the containerized path.
+commitments or satisfy the release gate for rebuilding and testing chunk
+and batch assets through the containerized path.

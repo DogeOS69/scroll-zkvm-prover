@@ -135,23 +135,4 @@ mod tests {
 
         Ok(())
     }
-
-    #[ignore = "need euclid released assets"]
-    #[test]
-    fn verify_bundle_proof() -> eyre::Result<()> {
-        let evm_proof = WrappedProof::from_json(
-            Path::new(PATH_TESTDATA)
-                .join("proofs")
-                .join("bundle-proof-phase2.json"),
-        )?;
-
-        let verifier = UniversalVerifier::setup(Path::new(PATH_TESTDATA))?;
-
-        verifier.verify_evm_proof(
-            &evm_proof.proof.into_evm_proof().unwrap().into(),
-            &evm_proof.vk,
-        )?;
-
-        Ok(())
-    }
 }

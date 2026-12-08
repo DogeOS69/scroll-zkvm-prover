@@ -10,9 +10,6 @@ crate-chunk-circuit:
 crate-batch-circuit:
   - crates/circuits/batch-circuit/**/*
 
-crate-bundle-circuit:
-  - crates/circuits/bundle-circuit/**/*
-
 crate-verifier:
   - crates/verifier/**/*
 

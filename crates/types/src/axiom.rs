@@ -7,9 +7,6 @@ pub mod config {
     /// Axiom configuration ID for [openvm.toml](../../circuits/batch-circuit/openvm.toml).
     /// Should be updated when the openvm.toml changes.
     pub const BATCH: &str = "cfg_01k9b6wa8hx37z42kd41cqrkfs";
-    /// Axiom configuration ID for [openvm.toml](../../circuits/bundle-circuit/openvm.toml).
-    /// Should be updated when the openvm.toml changes.
-    pub const BUNDLE: &str = "cfg_01k9b6xjt0va25sy94tztwehs7";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,10 +31,6 @@ impl AxiomProgram {
         Self::new(program_id, config::BATCH)
     }
 
-    pub fn bundle<S: Into<String>>(program_id: S) -> Self {
-        Self::new(program_id, config::BUNDLE)
-    }
-
     pub fn program_id(&self) -> &str {
         &self.program_id
     }
@@ -51,14 +44,13 @@ impl AxiomProgram {
 ///
 /// # Panics
 ///
-/// Panics if the kind is not one of "chunk", "batch", or "bundle".
+/// Panics if the kind is not one of "chunk" or "batch".
 pub fn get_config_id(kind: &str) -> &str {
-    use config::{BATCH, BUNDLE, CHUNK};
+    use config::{BATCH, CHUNK};
 
     match kind {
         "chunk" => CHUNK,
         "batch" => BATCH,
-        "bundle" => BUNDLE,
         _ => panic!("Unknown config kind: {}", kind),
     }
 }

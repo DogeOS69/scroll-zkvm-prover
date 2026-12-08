@@ -4,11 +4,9 @@ members = [
   "crates/types/circuit",
   "crates/types/chunk",
   "crates/types/batch",
-  "crates/types/bundle",
   "crates/types",
   "crates/circuits/chunk-circuit",
   "crates/circuits/batch-circuit",
-  "crates/circuits/bundle-circuit",
   "crates/prover",
   "crates/verifier",
   "crates/integration",
@@ -140,7 +138,6 @@ scroll-zkvm-types-base = { path = "crates/types/base" }
 scroll-zkvm-types-circuit = { path = "crates/types/circuit" }
 scroll-zkvm-types-chunk = { path = "crates/types/chunk" }
 scroll-zkvm-types-batch = { path = "crates/types/batch" }
-scroll-zkvm-types-bundle = { path = "crates/types/bundle" }
 scroll-zkvm-integration = { path = "crates/integration" }
 scroll-zkvm-prover = { path = "crates/prover" }
 scroll-zkvm-verifier = { path = "crates/verifier" }

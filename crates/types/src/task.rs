@@ -15,6 +15,6 @@ pub struct ProvingTask {
     /// The vk of app which is expcted to prove this task
     pub vk: Vec<u8>,
     /// An identifier assigned by coordinator, it should be kept identify for the
-    /// same task (for example, using chunk, batch and bundle hashes)
+    /// same task (for example, using chunk and batch hashes)
     pub identifier: String,
 }

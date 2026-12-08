@@ -67,7 +67,7 @@ pub struct ChunkInfo {
     /// From TsukiV2 this is the **L2 block hash** of the block before the chunk's first block,
     /// which is the header the chunk opens. The field name is kept so that the public-input byte
     /// layout and the serde keys are unchanged and nothing has to be migrated; the *meaning* of
-    /// the published value does change, and it propagates - the batch and the bundle take their
+    /// the published value does change, and it propagates - the batch takes its
     /// own endpoints from these fields. Earlier forks carry the state root before the chunk, as
     /// the name says.
     pub prev_state_root: B256,
