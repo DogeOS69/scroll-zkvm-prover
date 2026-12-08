@@ -30,8 +30,7 @@ container_id=$(cat ./build-guest.cid)
 
 # copy vm commitments from container to local
 for f in chunk-circuit/chunk_vm_commit.rs \
-  batch-circuit/batch_vm_commit.rs \
-  bundle-circuit/bundle_vm_commit.rs; do
+  batch-circuit/batch_vm_commit.rs; do
   docker cp ${container_id}:/app/crates/circuits/${f} crates/circuits/${f}
 done
 
@@ -40,8 +39,7 @@ docker cp ${container_id}:/app/crates/build-guest/root_verifier.asm crates/build
 
 # copy exe commitments from container to local
 for f in chunk-circuit/chunk_exe_commit.rs \
-  batch-circuit/batch_exe_commit.rs \
-  bundle-circuit/bundle_exe_commit.rs; do
+  batch-circuit/batch_exe_commit.rs; do
   docker cp ${container_id}:/app/crates/circuits/${f} crates/circuits/${f}
 done
 

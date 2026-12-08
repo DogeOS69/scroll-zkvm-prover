@@ -1,6 +1,6 @@
 use scroll_zkvm_types::{
     proof::ProofEnum,
-    public_inputs::{ForkName, Version},
+    public_inputs::ForkName,
     scroll::{
         batch::{BatchHeader, BatchInfo, BatchWitness, ReferenceHeader},
         chunk::ChunkInfo,
@@ -53,16 +53,6 @@ pub struct BatchTaskGenerator {
 }
 
 impl BatchTaskGenerator {
-    pub fn version(&self) -> Version {
-        if let Some(wit) = self.witness.as_ref() {
-            return Version::from(wit.version);
-        }
-        self.chunk_generators
-            .first()
-            .expect("at least 1 chunk in a batch")
-            .version
-    }
-
     pub fn get_or_build_witness(&mut self) -> eyre::Result<BatchWitness> {
         if self.witness.is_some() {
             return Ok(self.witness.clone().unwrap());
@@ -161,38 +151,7 @@ impl BatchTaskGenerator {
     }
 }
 
-/// create canonical tasks from a series of block range
-pub fn create_canonical_tasks<'a>(
-    chunk_tasks: impl Iterator<Item = &'a [ChunkTaskGenerator]>,
-) -> eyre::Result<Vec<BatchTaskGenerator>> {
-    let mut ret: Vec<BatchTaskGenerator> = Vec::new();
-    for chunks in chunk_tasks {
-        let canonical_generator = BatchTaskGenerator::from_chunk_tasks(
-            chunks,
-            ret.last_mut()
-                .map(|g| g.get_or_build_witness())
-                .transpose()?,
-        );
-        ret.push(canonical_generator);
-    }
-    Ok(ret)
-}
-
 /// preset examples for single task
 pub fn preset_batch() -> BatchTaskGenerator {
     BatchTaskGenerator::from_chunk_tasks(&preset_chunk_multiple(), None)
-}
-
-/// preset examples for multiple task
-pub fn preset_batch_multiple() -> Vec<BatchTaskGenerator> {
-    static PRESET_RESULT: std::sync::OnceLock<Vec<BatchTaskGenerator>> = std::sync::OnceLock::new();
-
-    PRESET_RESULT
-        .get_or_init(|| {
-            let chunks = preset_chunk_multiple();
-            assert!(chunks.len() > 2);
-            create_canonical_tasks([&chunks[0..1], &chunks[1..]].into_iter())
-                .expect("must success for preset collections")
-        })
-        .clone()
 }

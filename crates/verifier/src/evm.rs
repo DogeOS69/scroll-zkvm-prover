@@ -123,32 +123,6 @@ fn deploy_and_call(deployment_code: Vec<u8>, calldata: Vec<u8>) -> Result<u64, S
     }
 }
 
-#[ignore = "need release assets"]
-#[test]
-fn test_verify_evm_proof() -> eyre::Result<()> {
-    use std::path::Path;
-
-    use crate::test::WrappedProof;
-
-    const PATH_TESTDATA: &str = "./testdata";
-
-    let evm_proof = WrappedProof::from_json(
-        Path::new(PATH_TESTDATA)
-            .join("proofs")
-            .join("bundle-proof-phase2.json"),
-    )?
-    .proof;
-
-    let evm_verifier: Vec<u8> = std::fs::read(Path::new(PATH_TESTDATA).join("verifier.bin"))?;
-
-    let gas_cost = verify_evm_proof(&evm_verifier, &evm_proof.into_evm_proof().unwrap().into())
-        .map_err(|e| eyre::eyre!("evm-proof verification failed: {e}"))?;
-
-    println!("evm-verify gas cost = {gas_cost}");
-
-    Ok(())
-}
-
 #[test]
 fn test_deploy_and_call_within_tx_gas_cap() {
     // Init code returning the one-byte runtime code `STOP`.

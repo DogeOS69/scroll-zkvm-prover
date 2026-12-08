@@ -97,7 +97,6 @@ pub static PROGRAM_COMMITMENTS: LazyLock<HashMap<String, ProgramCommitment>> =
 /// Possibly one of the following:
 /// - <DIR_OUTPUT>/chunk-tests-{timestamp}
 /// - <DIR_OUTPUT>/batch-tests-{timestamp}
-/// - <DIR_OUTPUT>/bundle-tests-{timestamp}
 pub static DIR_TESTRUN: OnceCell<PathBuf> = OnceCell::new();
 
 pub trait PartialProvingTask: serde::Serialize {
@@ -116,7 +115,7 @@ pub trait PartialProvingTask: serde::Serialize {
     }
 }
 
-/// Circuit that implements functionality required to run e2e tests in specified phase (chunk/batch/bundle).
+/// Circuit that implements functionality required to run e2e tests in specified phase (chunk/batch).
 pub trait ProverTester {
     /// Tester witness type
     type Witness: PartialProvingTask;
@@ -397,65 +396,6 @@ pub fn prove_verify<T: ProverTester>(
     UniversalVerifier::verify_stark_proof_with_vk(
         &AGG_STARK_PROVING_KEY.get_agg_vk(),
         proof.as_stark_proof().expect("should be stark proof"),
-        &vk,
-    )?;
-
-    Ok(proof)
-}
-
-/// End-to-end test for a single proving task to generate an EVM-verifiable SNARK proof.
-#[instrument(name = "prove_verify_single_evm", skip_all)]
-pub fn prove_verify_single_evm<T>(
-    prover: &mut impl TaskProver,
-    witness: &T::Witness,
-    proofs: &[ProofEnum],
-) -> eyre::Result<ProofEnum>
-where
-    T: ProverTester,
-{
-    // Setup prover.
-    let path_assets = DIR_TESTRUN
-        .get()
-        .ok_or(eyre::eyre!("missing testrun dir"))?
-        .join(T::DIR_ASSETS);
-    let cache_dir = path_assets.join(DIR_PROOFS);
-    std::fs::create_dir_all(&cache_dir)?;
-
-    // Dump verifier-only assets to disk.
-    let path_verifier_dir = ASSET_BASE_DIR.join("verifier");
-    let verifier = UniversalVerifier::setup(&path_verifier_dir)?;
-
-    // Try reading proof from cache if available, and early return in that case.
-    let task_id = witness.identifier();
-
-    let path_proof = cache_dir.join(T::fd_proof(witness));
-    tracing::debug!(name: "try_read_evm_proof", ?task_id, ?path_proof);
-
-    let proof = if let Ok(proof) = read_json::<_, ProofEnum>(&path_proof) {
-        tracing::debug!(name: "early_return_evm_proof", ?task_id);
-        proof
-    } else {
-        let task = T::build_universal_task(
-            witness,
-            proofs
-                .iter()
-                .map(|p| p.as_stark_proof().expect("must be stark proof")),
-        )?;
-        // Construct stark proof for the circuit.
-        let proof = prover.prove_task(&task, true)?;
-        write_json(&path_proof, &proof)?;
-        tracing::debug!(name: "cached_evm_proof", ?task_id);
-        proof
-    };
-
-    let vk = prover.get_vk()?;
-    // Verify proof.
-    verifier.verify_evm_proof(
-        &proof
-            .clone()
-            .into_evm_proof()
-            .expect("must be evm proof")
-            .into(),
         &vk,
     )?;
 

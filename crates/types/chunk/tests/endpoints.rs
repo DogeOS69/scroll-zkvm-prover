@@ -3,10 +3,9 @@
 //! of state roots: the chunk opens the header of the block before its first block, so the hash of
 //! that header is the previous endpoint and the hash of its own last block is the final one.
 //!
-//! The byte layout does not change, which is what keeps the batch and bundle circuits untouched
-//! and means nothing has to be migrated. What the published value *means* does change, and it
-//! propagates: the batch and the bundle take their own endpoints from the chunk's, so the value a
-//! bundle proof finalizes on-chain is a block hash from TsukiV2.
+//! The byte layout does not change, which keeps the batch circuit untouched and means nothing
+//! has to be migrated. What the published value *means* does change: the batch takes its own
+//! endpoints from the chunk's, so it publishes block hashes from TsukiV2.
 
 mod common;
 
@@ -191,8 +190,7 @@ fn a_chained_tsuki_pair_validates() {
 /// The two values a batch publishes as its own endpoints are the first chunk's previous endpoint
 /// and the last chunk's final one: `BatchInfoBuilderV7::build` copies them straight across
 /// (`crates/types/batch/src/builder/v7.rs`, `parent_state_root: first_chunk.prev_state_root` and
-/// `state_root: last_chunk.post_state_root`), and the bundle takes the batch's. So under TsukiV2 a
-/// batch - and the value a bundle proof finalizes on-chain - publishes block hashes.
+/// `state_root: last_chunk.post_state_root`). So under TsukiV2 a batch publishes block hashes.
 ///
 /// This pins the two values that get copied, over the two chunks a batch of this corpus would
 /// span. Driving `BatchInfoBuilderV7` itself needs the blob bytes and the KZG point-evaluation

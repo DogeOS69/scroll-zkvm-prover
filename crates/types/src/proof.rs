@@ -155,7 +155,7 @@ impl From<EvmProof> for OpenVmEvmProof {
 pub enum ProofEnum {
     /// Represents a STARK proof used for intermediary layers, i.e. chunk and batch.
     Stark(StarkProof),
-    /// Represents a SNARK proof used for the final layer to be verified on-chain, i.e. bundle.
+    /// Represents an EVM-verifiable SNARK proof.
     Evm(EvmProof),
 }
 

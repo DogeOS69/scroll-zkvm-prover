@@ -38,9 +38,8 @@ function download_by_s3() {
 
 function download_by_http() {
   echo -e "$INFO_PREFIX download via http"
-  for f in {chunk,bundle,batch}/{app.{vmexe,elf},openvm.toml} \
+  for f in {chunk,batch}/{app.{vmexe,elf},openvm.toml} \
     verifier/{openVmVk.json,verifier.bin} \
-    bundle/{digest_1.hex,digest_2.hex} \
     axiom_program_ids.json; do
     output_path="releases/$GUEST_VERSION/$f"
     mkdir -p "$(dirname "$output_path")"

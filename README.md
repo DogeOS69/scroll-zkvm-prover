@@ -10,10 +10,8 @@ This repository contains the following member crates:
   + [scroll-zkvm-types-base](./crates/circuits/types/base): Common types which is used project-wide and expected to be recognized beyond project
   + [scroll-zkvm-types-base](./crates/circuits/types/chunk): Like the base crate, but in the project, these types are only related to chunk circuit
   + [scroll-zkvm-types-base](./crates/circuits/types/batch): Like the base crate, but in the project, these types are only related to batch circuit
-  + [scroll-zkvm-types-base](./crates/circuits/types/bundle): Like the base crate, but in the project, these types are only related to bundle circuit
 - [scroll-zkvm-chunk-circuit](./crates/circuits/chunk-circuit): Circuit for verification of a Scroll [chunk](TODO:doc)
 - [scroll-zkvm-batch-circuit](./crates/circuits/batch-circuit): Circuit for verification of a Scroll [batch](TODO:doc)
-- [scroll-zkvm-bundle-circuit](./crates/circuits/bundle-circuit): Circuit for verification of a Scroll [bundle](TODO:doc)
 - [scroll-zkvm-prover](./crates/prover): Implementation for a Scroll Prover
 - [scroll-zkvm-verifier](./crates/verifier): Implementation for a Verifier-only mode
 - [scroll-zkvm-integration](./crates/integration): Integration tests for the Scroll Prover
@@ -38,7 +36,7 @@ In case you have made any changes to the guest programs, it is important to buil
 $ make build-guest
 ```
 
-Upon building the guest programs, the child commitments in [batch-circuit](./crates/circuits/batch-circuit/src/child_commitments.rs) and [bundle-circuit](./crates/circuits/bundle-circuit/src/child_commitments.rs) will be overwritten by `build-guest`.
+Upon building the guest programs, the child commitments in [batch-circuit](./crates/circuits/batch-circuit/src/child_commitments/mod.rs) will be overwritten by `build-guest`.
 
 ### End-to-end tests for chunk-prover
 
@@ -52,23 +50,17 @@ $ make test-single-chunk
 $ make test-e2e-batch
 ```
 
-### End-to-end tests for bundle-prover
-
-```shell
-$ make test-e2e-bundle
-```
-
 *Note*: Configure `RUST_LOG=debug` for debug logs or `RUST_LOG=none,scroll_zkvm_prover=debug` for logs specifically from the `scroll-zkvm-prover` crate.
 
 ## Release of prover circuits
 
 All apps of circuits are uploaded into aws s3 storage, and can be download via following urls:
 
-`<s3 base url>/scroll-zkvm/releases/<fork name>/<chunk|batch|bundle>/<vk>`
+`<s3 base url>/scroll-zkvm/releases/<fork name>/<chunk|batch>/<vk>`
 
 + Current the url for s3 storage is `https://circuit-release.s3.us-west-2.amazonaws.com`
 + The fork name can be read via [release-fork](./release-fork) file
-+ The circuit app has to be accessed by specifying its proof type (chunk/batch/bundle) and the vk of the circuit.
++ The circuit app has to be accessed by specifying its proof type (chunk/batch) and the vk of the circuit.
 
 ## Usage of Prover API
 

@@ -2,11 +2,6 @@
 
 #[cfg(feature = "scroll")]
 pub mod scroll {
-    pub mod bundle {
-        pub use types_base::public_inputs::scroll::bundle::BundleInfo;
-        pub use types_bundle::*;
-    }
-
     pub mod batch {
         pub use types_base::public_inputs::scroll::batch::{BatchInfo, VersionedBatchInfo};
         pub use types_batch::*;

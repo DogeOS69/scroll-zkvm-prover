@@ -1,5 +1,5 @@
 #![allow(clippy::ptr_arg)]
-//! Build script for guest circuits (chunk, batch, bundle).
+//! Build script for guest circuits (chunk, batch).
 //!
 //! This script builds OpenVM guest programs and generates associated assets:
 //!
@@ -25,7 +25,7 @@
 //!
 //! ## Environment Variables:
 //! - `BUILD_PROJECT`: Comma-separated list of projects to build (e.g., "chunk,batch").
-//!   Defaults to "chunk,batch,bundle".
+//!   Defaults to "chunk,batch".
 //!
 //! ## Output:
 //! - App assets: `releases/dev/{project_name}/`
@@ -40,13 +40,9 @@ use openvm_instructions::exe::VmExe;
 use openvm_native_compiler::ir::DIGEST_SIZE;
 use openvm_sdk::{
     F, Sdk,
-    commit::CommitBytes,
     config::{AppConfig, SdkVmConfig},
     fs::write_object_to_file,
     prover::AppProver,
-};
-use openvm_stark_sdk::{
-    openvm_stark_backend::p3_field::RawDataSerializable, p3_bn254::Bn254 as Bn254Fr,
 };
 use scroll_zkvm_types::zkvm::AGG_STARK_PROVING_KEY;
 use snark_verifier_sdk::snark_verifier::loader::evm::compile_solidity;
@@ -69,7 +65,7 @@ enum OutputMode {
 
 #[derive(Parser)]
 #[command(name = "build-guest")]
-#[command(about = "Build script for guest circuits (chunk, batch, bundle)")]
+#[command(about = "Build script for guest circuits (chunk, batch)")]
 struct Cli {
     /// Generation mode for OpenVM assets:
     /// - auto: Skip generation if output files already exist (faster for development)
@@ -106,29 +102,6 @@ fn write_commitment(output_path: &PathBuf, commitment: [u32; DIGEST_SIZE]) -> Re
     Ok(())
 }
 
-/// Writes a commitment array as hex
-fn write_commitment_as_evm_hex(
-    output_path: &PathBuf,
-    commitment: [u32; DIGEST_SIZE],
-) -> Result<()> {
-    let digest_bytes = compress_commitment(&commitment)
-        .into_bytes()
-        .into_iter()
-        .rev() // To big endian
-        .collect::<Vec<u8>>();
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(output_path, hex::encode(digest_bytes))?;
-    println!("{LOG_PREFIX} Wrote commitment to {}", output_path.display());
-    Ok(())
-}
-/// Compresses an 8-element u32 commitment into a single Fr element.
-/// Used for generating digests compatible with on-chain verifiers.
-fn compress_commitment(commitment: &[u32; DIGEST_SIZE]) -> Bn254Fr {
-    CommitBytes::from_u32_digest(commitment).to_bn254()
-}
-
 /// Builds guest programs, transpiles them, and generates executable commitments.
 fn generate_app_assets(workspace_dir: &Path, release_output_dir: &PathBuf) -> Result<()> {
     println!("{LOG_PREFIX} === Generating App Assets ===");
@@ -138,7 +111,7 @@ fn generate_app_assets(workspace_dir: &Path, release_output_dir: &PathBuf) -> Re
     let projects_to_build = projects_to_build_str
         .as_ref()
         .map(|s| s.split(',').filter(|p| !p.is_empty()).collect::<Vec<_>>())
-        .unwrap_or_else(|_| vec!["chunk", "batch", "bundle"]); // Default projects
+        .unwrap_or_else(|_| vec!["chunk", "batch"]); // Default projects
 
     println!("{LOG_PREFIX} Projects to build: {:?}", projects_to_build);
 
@@ -245,14 +218,6 @@ fn generate_app_assets(workspace_dir: &Path, release_output_dir: &PathBuf) -> Re
             &Path::new(project_dir).join(format!("{project_name}_vm_commit.rs")),
             vm_commit_u32,
         )?;
-
-        // Special handling for bundle project
-        if project_name == "bundle" {
-            let output_path = release_output_dir.join(project_name).join("digest_1.hex");
-            write_commitment_as_evm_hex(&output_path, exe_commit_u32)?;
-            let output_path = release_output_dir.join(project_name).join("digest_2.hex");
-            write_commitment_as_evm_hex(&output_path, vm_commit_u32)?;
-        }
 
         use scroll_zkvm_types::{types_agg::ProgramCommitment, utils::serialize_vk};
         let app_vk = serialize_vk::serialize(&ProgramCommitment {

@@ -7392,23 +7392,10 @@ dependencies = [
  "openvm-native-compiler",
  "openvm-native-recursion",
  "openvm-sdk",
- "openvm-stark-sdk",
  "scroll-zkvm-types",
  "serde_json",
  "snark-verifier-sdk 0.2.1",
  "toml",
-]
-
-[[package]]
-name = "scroll-zkvm-bundle-circuit"
-version = "0.7.1"
-dependencies = [
- "alloy-primitives",
- "bincode 2.0.1",
- "openvm",
- "openvm-keccak256-guest",
- "scroll-zkvm-types-bundle",
- "scroll-zkvm-types-circuit",
 ]
 
 [[package]]
@@ -7521,7 +7508,6 @@ dependencies = [
  "sbv-primitives",
  "scroll-zkvm-types-base",
  "scroll-zkvm-types-batch",
- "scroll-zkvm-types-bundle",
  "scroll-zkvm-types-chunk",
  "serde",
  "serde_json",
@@ -7560,14 +7546,6 @@ dependencies = [
  "scroll-zkvm-types-base",
  "serde",
  "vm-zstd",
-]
-
-[[package]]
-name = "scroll-zkvm-types-bundle"
-version = "0.8.0"
-dependencies = [
- "scroll-zkvm-types-base",
- "serde",
 ]
 
 [[package]]
