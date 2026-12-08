@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use openvm_circuit::arch::{deferral::DeferralState, instructions::DEFERRAL_AS};
+use openvm_circuit::arch::{
+    DEFAULT_DEFERRAL_ADDR_SPACE_CELLS, MemoryCellType, deferral::DeferralState,
+    instructions::DEFERRAL_AS,
+};
 use openvm_deferral_circuit::{generate_deferral_results, poseidon2::deferral_poseidon2_chip};
 use openvm_sdk::{
     DefaultStarkEngine, DeferralInput, F, StdIn,
@@ -30,6 +33,36 @@ use crate::Error;
 
 const VERIFY_STARK_INDEX: u32 = 0;
 
+fn configure_deferral_memory(config: &mut SdkVmConfig) -> Result<(), Error> {
+    let released_config = config.deferral.is_some();
+    let space = config
+        .system
+        .config
+        .memory_config
+        .addr_spaces
+        .get_mut(DEFERRAL_AS as usize)
+        .ok_or_else(|| {
+            Error::Keygen("batch VM configuration has no deferral address space".into())
+        })?;
+    if space.layout != MemoryCellType::field32() {
+        return Err(Error::Keygen(
+            "batch VM deferral memory must use 32-bit field cells".into(),
+        ));
+    }
+    // Deserializing the source TOML without a deferral extension clears this slot.
+    // Use OpenVM's default reservation when deriving a new release configuration.
+    if !released_config && space.num_cells == 0 {
+        space.num_cells = DEFAULT_DEFERRAL_ADDR_SPACE_CELLS;
+    }
+    if space.num_cells != DEFAULT_DEFERRAL_ADDR_SPACE_CELLS {
+        return Err(Error::Keygen(format!(
+            "batch VM deferral memory has {} cells; expected {}",
+            space.num_cells, DEFAULT_DEFERRAL_ADDR_SPACE_CELLS
+        )));
+    }
+    Ok(())
+}
+
 /// Derive the deferral capability shared by the batch build and host prover.
 pub fn configure_stark_deferral(
     config: &mut AppConfig<SdkVmConfig>,
@@ -46,6 +79,7 @@ pub fn configure_stark_deferral(
             "child recursive key does not match the trusted baseline".into(),
         ));
     }
+    configure_deferral_memory(&mut config.app_vm_config)?;
     let agg_config = AggregationConfig::default();
     let verify = VerifyProver::new::<DefaultStarkEngine>(
         Arc::new(child.mvk.clone()),
@@ -68,16 +102,6 @@ pub fn configure_stark_deferral(
                 "trusted child key does not match the guest deferral config".into(),
             ));
         }
-    }
-    let memory = &config.app_vm_config.system.config.memory_config;
-    if memory
-        .addr_spaces
-        .get(DEFERRAL_AS as usize)
-        .is_none_or(|space| space.num_cells == 0)
-    {
-        return Err(Error::Keygen(
-            "batch VM configuration has no deferral address space".into(),
-        ));
     }
     config.app_vm_config.deferral = Some(derived);
     Ok(DeferralAggProver::new(agg_config, Arc::new(multi)))
@@ -148,5 +172,65 @@ impl StarkDeferral {
             &deferral_poseidon2_chip::<F>(),
         ))];
         Ok(vec![DeferralInput::from_inputs(&proofs)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openvm_sdk_config::deferral::DeferralConfig;
+
+    fn batch_source_config() -> AppConfig<SdkVmConfig> {
+        toml::from_str(include_str!("../../../circuits/batch-circuit/openvm.toml")).unwrap()
+    }
+
+    #[test]
+    fn batch_source_reserves_deferral_memory_that_survives_release_roundtrip() {
+        let mut config = batch_source_config();
+        let index = DEFERRAL_AS as usize;
+        assert_eq!(
+            config.app_vm_config.as_ref().memory_config.addr_spaces[index].num_cells,
+            0
+        );
+
+        configure_deferral_memory(&mut config.app_vm_config).unwrap();
+        // Model the presence of an extension without generating STARK keys in a layout test.
+        config.app_vm_config.deferral = Some(DeferralConfig::new(vec![]));
+        let mut loaded: AppConfig<SdkVmConfig> =
+            toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        let before = loaded.app_vm_config.as_ref().memory_config.addr_spaces[index];
+        assert_eq!(before.num_cells, DEFAULT_DEFERRAL_ADDR_SPACE_CELLS);
+        configure_deferral_memory(&mut loaded.app_vm_config).unwrap();
+        let after = loaded.app_vm_config.as_ref().memory_config.addr_spaces[index];
+        assert_eq!(before.num_cells, after.num_cells);
+        assert_eq!(before.layout, after.layout);
+    }
+
+    #[test]
+    fn release_config_with_missing_or_wrong_deferral_memory_is_rejected() {
+        let mut config = batch_source_config().app_vm_config;
+        configure_deferral_memory(&mut config).unwrap();
+        config.deferral = Some(DeferralConfig::new(vec![]));
+        let index = DEFERRAL_AS as usize;
+        let memory = &mut config.system.config.memory_config;
+        memory.addr_spaces[index].num_cells = 0;
+        assert!(configure_deferral_memory(&mut config).is_err());
+        assert_eq!(
+            config.as_ref().memory_config.addr_spaces[index].num_cells,
+            0
+        );
+
+        let space = &mut config.system.config.memory_config.addr_spaces[index];
+        space.num_cells = DEFAULT_DEFERRAL_ADDR_SPACE_CELLS;
+        space.layout = MemoryCellType::U8;
+        assert!(configure_deferral_memory(&mut config).is_err());
+
+        config
+            .system
+            .config
+            .memory_config
+            .addr_spaces
+            .truncate(index);
+        assert!(configure_deferral_memory(&mut config).is_err());
     }
 }
