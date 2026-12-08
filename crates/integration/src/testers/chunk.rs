@@ -305,9 +305,9 @@ fn read_scroll_chunk_from_paths(
 /// preset examples for single task
 pub fn preset_chunk() -> ChunkTaskGenerator {
     let (version, mut block_range) = match testing_hardfork() {
-        ForkName::EuclidV1 => (Version::euclid_v1(), 12508460u64..=12508463u64),
-        ForkName::EuclidV2 => (Version::euclid_v2(), 1u64..=4u64),
-        ForkName::Feynman => (Version::feynman(), 16525000u64..=16525003u64),
+        ForkName::EuclidV1 | ForkName::EuclidV2 | ForkName::Feynman => {
+            panic!("fixtures only available for Galileo and later")
+        }
         ForkName::Galileo => (Version::galileo(), 20239156..=20239235),
         ForkName::GalileoV2 => (Version::galileo_v2(), 20239240..=20239245),
         ForkName::TsukiV2 => (Version::tsuki_v2(), 1..=7),
@@ -380,26 +380,9 @@ pub fn tsuki_golden_chunk_tasks() -> eyre::Result<Vec<ChunkTaskGenerator>> {
 /// preset examples for multiple task
 pub fn preset_chunk_multiple() -> Vec<ChunkTaskGenerator> {
     let (mut block_range, version) = match testing_hardfork() {
-        ForkName::EuclidV1 => (
-            vec![
-                12508460u64..=12508460u64,
-                12508461u64..=12508461u64,
-                12508462u64..=12508463u64,
-            ],
-            Version::euclid_v1(),
-        ),
-        ForkName::EuclidV2 => (
-            vec![1u64..=1u64, 2u64..=2u64, 3u64..=4u64],
-            Version::euclid_v2(),
-        ),
-        ForkName::Feynman => (
-            vec![
-                16525000u64..=16525000u64,
-                16525001u64..=16525001u64,
-                16525002u64..=16525003u64,
-            ],
-            Version::feynman(),
-        ),
+        ForkName::EuclidV1 | ForkName::EuclidV2 | ForkName::Feynman => {
+            panic!("fixtures only available for Galileo and later")
+        }
         ForkName::Galileo => (
             vec![
                 20239220..=20239220,
@@ -523,7 +506,7 @@ mod tests {
         let tsuki = Path::new(PATH_TESTDATA)
             .join("tsuki-base-fee")
             .join("witnesses");
-        let missing = Path::new(PATH_TESTDATA).join("feynman").join("witnesses");
+        let missing = tempfile::tempdir().expect("create an empty witness directory");
         for fork in [
             ForkName::Feynman,
             ForkName::Galileo,
@@ -535,10 +518,10 @@ mod tests {
                     .expect("genesis and preceding witnesses are available");
                 assert_eq!(parent.number, first_block - 1);
             }
-            let error = read_parent_header(&missing, 16_525_000, fork)
+            let error = read_parent_header(missing.path(), 2, fork)
                 .expect_err("every fork requires a parent")
                 .to_string();
-            assert!(error.contains("16524999.json"), "{error}");
+            assert!(error.contains("1.json"), "{error}");
             assert!(error.contains("parent.json"), "{error}");
         }
     }
