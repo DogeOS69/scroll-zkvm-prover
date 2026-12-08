@@ -351,9 +351,9 @@ fn test_build_and_parse_batch_task() -> eyre::Result<()> {
     };
 
     let (version, block_range) = match testing_hardfork() {
-        ForkName::EuclidV2 => (Version::euclid_v2(), 1u64..=4),
-        ForkName::EuclidV1 => (Version::euclid_v1(), 12508460u64..=12508463),
-        ForkName::Feynman => (Version::feynman(), 16525000u64..=16525003),
+        ForkName::EuclidV1 | ForkName::EuclidV2 | ForkName::Feynman => {
+            panic!("fixtures only available for Galileo and later")
+        }
         ForkName::Galileo => (Version::galileo(), 20239156u64..=20239192),
         ForkName::GalileoV2 => (Version::galileo_v2(), 20239240u64..=20239245),
         // The whole `tsuki-base-fee` corpus as one chunk.
